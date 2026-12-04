@@ -1,0 +1,20 @@
+#!/bin/zsh
+set -euo pipefail
+
+scriptDir=${0:A:h}
+filteredArgs=()
+skipNext=0
+
+for arg in "$@"; do
+  if [[ $skipNext -eq 1 ]]; then
+    skipNext=0
+    continue
+  fi
+  if [[ "$arg" == "--ed-key-file" || "$arg" == "-f" ]]; then
+    skipNext=1
+    continue
+  fi
+  filteredArgs+=("$arg")
+done
+
+exec "${scriptDir}/sign_update" --account ed25519 "${filteredArgs[@]}"

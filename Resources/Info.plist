@@ -19,11 +19,11 @@
     <key>CFBundlePackageType</key>
     <string>APPL</string>
     <key>CFBundleShortVersionString</key>
-    <string>1.18.1</string>
+    <string>1.18.2</string>
     <key>CFBundleVersion</key>
-    <string>80</string>
+    <string>81</string>
     <key>SUFeedURL</key>
-    <string>https://raw.githubusercontent.com/xbguan/openai-dashboard/main/appcast.xml</string>
+    <string>https://pub-1c97397d49d14d7992728b27d6f9c5a3.r2.dev/appcast.xml</string>
     <key>SUPublicEDKey</key>
     <string>Os/Vy3rYQc18mMiPrldbhC8l8geQYu7slcsg6OMOziM=</string>
     <key>SUEnableAutomaticChecks</key>
