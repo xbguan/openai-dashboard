@@ -12,6 +12,8 @@
 * Sparkle 更新清单固定读取 `https://pub-1c97397d49d14d7992728b27d6f9c5a3.r2.dev/appcast.xml`。
 * DMG 固定发布到 `https://pub-1c97397d49d14d7992728b27d6f9c5a3.r2.dev/releases/OpenAI-Dashboard-1.18.2.dmg`。
 * GitHub 只接收代码提交；不创建 GitHub Release，不创建 Git 标签，也不更新仓库根目录的旧 `appcast.xml`。
+* GitHub 项目首页通过 `README.adoc` 提供醒目的“最新版下载”链接，直接指向 R2 的 1.18.2 DMG。
+* R2 发布和 GitHub 首页下载入口验证通过后，删除 GitHub 现有的全部历史 Release 记录及其附件；保留历史 Git 标签。
 * 采用立即硬切：1.18.1 及更早版本不会自动发现 1.18.2，用户必须手动安装一次 1.18.2；从 1.18.2 开始，后续自动更新全部读取 R2。
 
 == 修改范围
@@ -30,7 +32,7 @@
 将 GitHub Release、标签和 GitHub 更新源规约改为 R2 发布规约，保留 GitHub 代码推送规则，并记录 1.18.1 及更早版本需要手动安装 1.18.2 的迁移限制。
 
 `README.adoc` 与 `docs/README.html`::
-更新当前版本、安装包名称、更新源说明、构建产物说明和发布流程。
+在首页增加指向 R2 DMG 的“最新版下载”链接，并更新当前版本、安装包名称、更新源说明、构建产物说明和发布流程。
 
 仓库根目录 `appcast.xml`::
 保持 1.18.1 的历史内容不变，不再作为 1.18.2 及后续版本的发布源。
@@ -40,15 +42,18 @@
 . `./make-dmg.sh --rebuild` 分别为 `x86_64` 与 `arm64` 编译并合并通用二进制。
 . 打包脚本生成中文名本地交付包 `dist/OpenAI 仪表盘-1.18.2.dmg`。
 . 打包脚本复制同内容的英文名发布包 `.build/release/OpenAI-Dashboard-1.18.2.dmg`，并生成 Sparkle EdDSA 签名清单。
-. 本地完成测试、签名、架构、依赖、DMG 和隔离升级验证后提交并推送代码。
-. R2 发布工具先上传版本化 DMG，验证远端哈希与 Sparkle 签名，再最后覆盖 `/appcast.xml`。
+. 本地完成测试、签名、架构、依赖、DMG 和隔离升级验证后提交代码。
+. 使用 R2 MCP 安全发布工具先上传版本化 DMG，验证远端哈希与 Sparkle 签名，再最后覆盖 `/appcast.xml`。
 . 通过匿名 HTTPS 重新读取清单与 DMG，核对下载地址、版本、长度、SHA-256 和签名。
+. 推送 GitHub `main`，确认项目首页“最新版下载”链接可用。
+. 删除 GitHub 上现有的 1.17.3、1.18.0、1.18.1 Release 记录及附件，保留对应标签，并核对 Release 列表为空。
 
 == 失败处理与原子性
 
 * DMG 上传或远端校验失败时不得更新 `/appcast.xml`，现有 R2 清单保持不变。
 * `/appcast.xml` 只在版本化 DMG 可匿名下载且校验通过后覆盖。
 * R2 发布失败时不创建 GitHub Release 或标签作为替代渠道，修复后重新执行 R2 发布。
+* 只有 R2 DMG、R2 清单和 GitHub 首页下载入口均验证成功后，才删除 GitHub 历史 Release；删除操作不删除标签。
 * 若新清单发布后发现严重问题，停止继续分发并发布更高补丁版本；不覆盖已发布的版本化 DMG 内容。
 
 == 验收标准
@@ -62,6 +67,8 @@
 * `dist/` 只保留 `OpenAI 仪表盘-1.18.2.dmg`。
 * R2 的 `/appcast.xml` 与 `/releases/OpenAI-Dashboard-1.18.2.dmg` 可匿名访问，清单指向 R2 DMG，远端 DMG 与本地 DMG 的 SHA-256 一致。
 * GitHub 没有 `openai-dashboard-v1.18.2` 标签和 1.18.2 Release。
+* GitHub 项目首页可直接进入 R2 的最新版 DMG 下载地址。
+* GitHub Release 列表为空，历史 `openai-dashboard-v*` 标签仍存在。
 
 == 非目标
 

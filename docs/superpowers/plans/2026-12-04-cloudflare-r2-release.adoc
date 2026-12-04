@@ -1,0 +1,424 @@
+= OpenAI 仪表盘 1.18.2 Cloudflare R2 发布实施计划
+:toc: left
+:sectnums:
+
+[quote]
+____
+*For agentic workers:* REQUIRED SUB-SKILL: Use `superpowers:executing-plans` to implement this plan task-by-task. Steps use checkbox syntax for tracking. This task must be executed inline; do not dispatch subagents.
+____
+
+*Goal:* 发布 OpenAI 仪表盘 1.18.2，将 Sparkle 清单和 DMG 下载硬切到 Cloudflare R2，在 GitHub 首页提供 R2 下载入口，并删除 GitHub 历史 Release 但保留历史标签。
+
+*Architecture:* 应用与打包脚本固定使用独立 R2 桶的公开域名。构建仍由现有 Sparkle 工具使用钥匙串私钥生成签名清单，`cloudflare-r2-local` MCP 在本地、远端双重验证 DMG 与清单后最后发布 `appcast.xml`。GitHub 只保留代码、当前 DMG 和历史标签，不再承载 Release 附件或新版本标签。
+
+*Tech Stack:* Swift 6、SwiftPM、Sparkle 2.10.1、zsh、AsciiDoc、Cloudflare R2、`cloudflare-r2-local` MCP、GitHub CLI。
+
+== Global Constraints
+
+* 版本必须为 `1.18.2`，构建号必须为 `81`。
+* 最低系统版本保持 `LSMinimumSystemVersion = 14.0`。
+* 发布 App 必须由 `x86_64` 与 `arm64` 各自交叉编译后合并为通用二进制。
+* App 必须使用 `OpenAIBar Local Signing` 签名；Sparkle 更新包与清单必须使用既有 EdDSA 钥匙串密钥签名。
+* 正式 App `/Applications/OpenAI 仪表盘.app` 不得被安装、替换、启动或退出；QA 只使用 `/private/tmp/` 隔离副本与 `--qa-application-support`。
+* `dist/` 最终只保留 `OpenAI 仪表盘-1.18.2.dmg`。
+* R2 桶固定为 `openai-dashboard-updates`，公开根地址固定为 `https://pub-1c97397d49d14d7992728b27d6f9c5a3.r2.dev`。
+* GitHub 不创建 `openai-dashboard-v1.18.2` 标签或 1.18.2 Release；仓库根目录旧 `appcast.xml` 保持不变。
+* GitHub 历史 Release 全部删除，但对应历史标签保留。
+
+'''
+
+== Task 1: 切换版本、更新源与 MCP 签名验证入口
+
+*Files:*
+
+* Modify: `Resources/Info.plist`
+* Modify: `make-dmg.sh`
+* Create: `Tools/sparkle/verify-with-keychain`
+
+*Interfaces:*
+
+* Consumes: Sparkle 钥匙串账户 `ed25519`、既有 `Tools/sparkle/sign_update`。
+* Produces: 版本 `1.18.2`、构建号 `81`、R2 `SUFeedURL`、R2 enclosure URL，以及供 `cloudflare-r2-local` MCP 调用且不导出私钥的验证入口。
+
+* [ ] *Step 1: 运行目标配置断言并确认当前状态不满足要求*
+
+[source,bash]
+----
+test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' Resources/Info.plist)" = "1.18.2"
+test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleVersion' Resources/Info.plist)" = "81"
+test "$(/usr/libexec/PlistBuddy -c 'Print :SUFeedURL' Resources/Info.plist)" = "https://pub-1c97397d49d14d7992728b27d6f9c5a3.r2.dev/appcast.xml"
+rg -F 'https://pub-1c97397d49d14d7992728b27d6f9c5a3.r2.dev/releases/' make-dmg.sh
+----
+
+Expected: 至少一个断言失败，并且 `make-dmg.sh` 仍显示 GitHub Release 下载前缀。
+
+* [ ] *Step 2: 修改 Info.plist 与打包下载前缀*
+
+将 `Resources/Info.plist` 中三项改为：
+
+[source,xml]
+----
+<key>CFBundleShortVersionString</key>
+<string>1.18.2</string>
+<key>CFBundleVersion</key>
+<string>81</string>
+<key>SUFeedURL</key>
+<string>https://pub-1c97397d49d14d7992728b27d6f9c5a3.r2.dev/appcast.xml</string>
+----
+
+将 `make-dmg.sh` 中 `generate_appcast` 参数改为：
+
+[source,bash]
+----
+--download-url-prefix "https://pub-1c97397d49d14d7992728b27d6f9c5a3.r2.dev/releases/"
+----
+
+* [ ] *Step 3: 增加钥匙串验证包装器*
+
+创建 `Tools/sparkle/verify-with-keychain`。它只过滤 MCP 追加的 `--ed-key-file` 及其紧随其后的文件参数，然后用 `--account ed25519` 调用同目录的 `sign_update`；不得读取、导出或打印私钥。赋予可执行权限。
+
+[source,zsh]
+----
+#!/bin/zsh
+set -euo pipefail
+
+scriptDir=${0:A:h}
+filteredArgs=()
+skipNext=0
+
+for arg in "$@"; do
+  if [[ $skipNext -eq 1 ]]; then
+    skipNext=0
+    continue
+  fi
+  if [[ "$arg" == "--ed-key-file" || "$arg" == "-f" ]]; then
+    skipNext=1
+    continue
+  fi
+  filteredArgs+=("$arg")
+done
+
+exec "${scriptDir}/sign_update" --account ed25519 "${filteredArgs[@]}"
+----
+
+* [ ] *Step 4: 验证配置和包装器*
+
+[source,bash]
+----
+test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' Resources/Info.plist)" = "1.18.2"
+test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleVersion' Resources/Info.plist)" = "81"
+test "$(/usr/libexec/PlistBuddy -c 'Print :SUFeedURL' Resources/Info.plist)" = "https://pub-1c97397d49d14d7992728b27d6f9c5a3.r2.dev/appcast.xml"
+zsh -n Tools/sparkle/verify-with-keychain
+test -x Tools/sparkle/verify-with-keychain
+git diff --check
+----
+
+Expected: 全部退出码为 0。
+
+* [ ] *Step 5: 提交配置修改*
+
+[source,bash]
+----
+git add Resources/Info.plist make-dmg.sh Tools/sparkle/verify-with-keychain
+git commit -m "release: switch update delivery to Cloudflare R2"
+----
+
+== Task 2: 更新发布规约、GitHub 首页入口与项目文档
+
+*Files:*
+
+* Modify: `AGENTS.md`
+* Modify: `README.adoc`
+* Modify: `docs/README.html`
+* Modify: `docs/superpowers/specs/2026-12-04-cloudflare-r2-release-design.adoc`
+
+*Interfaces:*
+
+* Consumes: Task 1 的 R2 地址和版本号。
+* Produces: R2-only 发布规约、GitHub 首页下载入口、与源文档一致的 HTML。
+
+* [ ] *Step 1: 更新 AGENTS.md 的发布规则*
+
+把 `1.2 GitHub Release 同步` 改为 Cloudflare R2 发布规则，明确：
+
+* 代码仍推送到 `xbguan/openai-dashboard`。
+* DMG 与签名清单使用 `cloudflare-r2-local` MCP 发布到 `openai-dashboard-updates`。
+* 先发布并验证版本化 DMG，最后覆盖 `appcast.xml`。
+* 不创建 GitHub Release 和新标签。
+* GitHub 首页通过 README 链接到 R2 最新 DMG。
+* 历史 Release 删除，历史标签保留。
+* 1.18.1 及更早版本需要手动安装一次 1.18.2。
+
+同时把 `7.1 Sparkle 更新签名` 中的固定更新源和发布验证说明改为 R2 地址。
+
+* [ ] *Step 2: 更新 README.adoc 首页与构建说明*
+
+在标题和简介后的显眼位置加入：
+
+[source,asciidoc]
+----
+*最新版下载：* https://pub-1c97397d49d14d7992728b27d6f9c5a3.r2.dev/releases/OpenAI-Dashboard-1.18.2.dmg[OpenAI 仪表盘 1.18.2（Intel / Apple 芯片通用）]
+----
+
+把当前版本、DMG 文件名、更新源、硬切迁移说明、`.build/release` 用途和 R2 发布流程同步为 1.18.2。
+
+* [ ] *Step 3: 渲染 README HTML*
+
+[source,bash]
+----
+asciidoctor README.adoc -o docs/README.html -a imagesdir=.
+----
+
+Expected: 退出码为 0，HTML 包含 R2 DMG 链接。
+
+* [ ] *Step 4: 检查文档一致性*
+
+[source,bash]
+----
+rg -n "1\.18\.2|pub-1c97397d49d14d7992728b27d6f9c5a3\.r2\.dev|openai-dashboard-updates" AGENTS.md README.adoc docs/README.html
+rg -n "GitHub Release 上传|releases/download/openai-dashboard|检查 GitHub 上的更新清单" AGENTS.md README.adoc docs/README.html
+git diff --check
+----
+
+Expected: 第一条能定位新规则与下载入口；第二条无输出；`git diff --check` 通过。
+
+* [ ] *Step 5: 提交文档修改*
+
+[source,bash]
+----
+git add AGENTS.md README.adoc docs/README.html docs/superpowers/specs/2026-12-04-cloudflare-r2-release-design.adoc docs/superpowers/plans/2026-12-04-cloudflare-r2-release.adoc
+git commit -m "docs: document R2-only release workflow"
+----
+
+== Task 3: 测试、构建并验证 1.18.2 DMG
+
+*Files:*
+
+* Replace: `dist/OpenAI 仪表盘-1.18.1.dmg` -> `dist/OpenAI 仪表盘-1.18.2.dmg`
+* Generate (ignored): `.build/release/OpenAI-Dashboard-1.18.2.dmg`
+* Generate (ignored): `.build/release/appcast.xml`
+
+*Interfaces:*
+
+* Consumes: Task 1 的版本和 R2 下载前缀。
+* Produces: 已签名的通用 DMG 与单版本 Sparkle 清单。
+
+* [ ] *Step 1: 保存 1.18.1 DMG 供隔离升级测试*
+
+[source,bash]
+----
+mkdir -p /private/tmp/openai-dashboard-1.18.2-qa
+cp "dist/OpenAI 仪表盘-1.18.1.dmg" "/private/tmp/openai-dashboard-1.18.2-qa/OpenAI-Dashboard-1.18.1.dmg"
+----
+
+Expected: 临时副本存在且 SHA-256 与仓库文件一致。
+
+* [ ] *Step 2: 运行 Swift 测试*
+
+[source,bash]
+----
+swift test --disable-sandbox
+----
+
+Expected: 全部测试通过。
+
+* [ ] *Step 3: 前台、沙箱外构建新 DMG*
+
+[source,bash]
+----
+./make-dmg.sh --rebuild
+----
+
+Expected: `hdiutil verify` 和脚本内签名检查通过，生成 `dist/OpenAI 仪表盘-1.18.2.dmg`。命令必须前台执行，以访问签名证书和 Sparkle 钥匙串密钥。
+
+* [ ] *Step 4: 验证版本、清单、架构、签名和依赖*
+
+[source,bash]
+----
+test "$(find dist -maxdepth 1 -type f -name '*.dmg' | wc -l | tr -d ' ')" = "1"
+test -f "dist/OpenAI 仪表盘-1.18.2.dmg"
+test -f ".build/release/OpenAI-Dashboard-1.18.2.dmg"
+cmp "dist/OpenAI 仪表盘-1.18.2.dmg" ".build/release/OpenAI-Dashboard-1.18.2.dmg"
+rg -F 'https://pub-1c97397d49d14d7992728b27d6f9c5a3.r2.dev/releases/OpenAI-Dashboard-1.18.2.dmg' .build/release/appcast.xml
+rg -F '<sparkle:shortVersionString>1.18.2</sparkle:shortVersionString>' .build/release/appcast.xml
+hdiutil verify "dist/OpenAI 仪表盘-1.18.2.dmg"
+----
+
+挂载 DMG 到 `/private/tmp/openai-dashboard-1.18.2-mount` 后，对 App 执行：
+
+[source,bash]
+----
+codesign --verify --deep --strict "/private/tmp/openai-dashboard-1.18.2-mount/OpenAI 仪表盘.app"
+lipo -archs "/private/tmp/openai-dashboard-1.18.2-mount/OpenAI 仪表盘.app/Contents/MacOS/OpenAIBar"
+lipo -archs "/private/tmp/openai-dashboard-1.18.2-mount/OpenAI 仪表盘.app/Contents/Frameworks/Sparkle.framework/Versions/B/Sparkle"
+otool -L "/private/tmp/openai-dashboard-1.18.2-mount/OpenAI 仪表盘.app/Contents/MacOS/OpenAIBar"
+----
+
+Expected: 两个 `lipo` 输出均含 `x86_64 arm64`；`otool -L` 只含系统库和 `@rpath/Sparkle.framework`。
+
+* [ ] *Step 5: 用钥匙串验证包装器检查 Sparkle 签名*
+
+从 `.build/release/appcast.xml` 读取 `sparkle:edSignature`，然后执行：
+
+[source,bash]
+----
+Tools/sparkle/verify-with-keychain --verify .build/release/appcast.xml
+sparkleSignature=$(sed -n 's/.*sparkle:edSignature="\([^"]*\)".*/\1/p' .build/release/appcast.xml)
+test -n "$sparkleSignature"
+Tools/sparkle/verify-with-keychain --verify .build/release/OpenAI-Dashboard-1.18.2.dmg "$sparkleSignature"
+----
+
+Expected: 两项签名验证均成功。
+
+* [ ] *Step 6: 提交新 DMG*
+
+[source,bash]
+----
+git add -u dist
+git add "dist/OpenAI 仪表盘-1.18.2.dmg"
+git commit -m "release: build OpenAI Dashboard 1.18.2"
+----
+
+== Task 4: 在隔离环境验证全新安装与手动覆盖升级
+
+*Files:*
+
+* Test-only: `/private/tmp/openai-dashboard-1.18.2-qa/`
+
+*Interfaces:*
+
+* Consumes: 1.18.1 临时 DMG、Task 3 的 1.18.2 DMG、`--qa-application-support`。
+* Produces: 不接触正式 App 的安装、配置与凭据兼容性证据。
+
+* [ ] *Step 1: 全新安装 1.18.2 测试副本*
+
+挂载 1.18.2 DMG，把 App 复制到 `/private/tmp/openai-dashboard-1.18.2-qa/fresh/`，使用独立支持目录启动：
+
+[source,bash]
+----
+open -na "/private/tmp/openai-dashboard-1.18.2-qa/fresh/OpenAI 仪表盘.app" --args --qa-application-support "/private/tmp/openai-dashboard-1.18.2-qa/fresh-support"
+----
+
+通过 UI 保存非默认外观、刷新间隔、余额开关和一个无真实权限的测试 Admin Key；退出并重启测试副本，验证设置与 Key 读取成功且没有钥匙串弹窗。
+
+* [ ] *Step 2: 从 1.18.1 手动覆盖升级到 1.18.2*
+
+在另一个隔离目录安装 1.18.1，使用 `/private/tmp/openai-dashboard-1.18.2-qa/upgrade-support` 保存测试设置和测试 Key，退出测试副本；用 1.18.2 App 覆盖隔离目录中的 1.18.1 App，再以同一个支持目录启动。
+
+Expected: 版本显示 1.18.2，普通设置和加密 Key 保留，没有钥匙串弹窗。
+
+* [ ] *Step 3: 验证更换和清除 Key*
+
+在升级后的测试副本中更换测试 Key，重启确认新值生效；随后清除 Key，重启确认回到未配置状态。检查 QA 支持目录中的密钥文件和密文文件权限仅当前用户可读写。
+
+* [ ] *Step 4: 退出所有测试副本并确认正式 App 未被操作*
+
+Expected: 只终止 `/private/tmp/` 中的 QA 副本；`/Applications/OpenAI 仪表盘.app` 的修改时间和运行状态保持不变。
+
+== Task 5: 配置并使用 cloudflare-r2-local MCP 发布
+
+*Files:*
+
+* Read: `.build/release/OpenAI-Dashboard-1.18.2.dmg`
+* Read: `.build/release/appcast.xml`
+
+*Interfaces:*
+
+* Consumes: Task 3 的已签名发布产物与 Task 1 的钥匙串验证包装器。
+* Produces: R2 `/releases/OpenAI-Dashboard-1.18.2.dmg` 和最后发布的 `/appcast.xml`。
+
+* [ ] *Step 1: 等待并验证用户优化后的 MCP*
+
+调用 `cloudflare_r2_list_buckets`，确认返回 `openai-dashboard-updates`。若仍只返回 `corporate-proxy-updates`，停止发布并等待用户完成 MCP 优化；不得修改用户正在调整的 MCP 配置，也不得改用普通 Cloudflare API 上传。
+
+* [ ] *Step 2: 只读预检目标桶为空或无 1.18.2 对象*
+
+调用 `cloudflare_r2_list_objects`：
+
+[source,text]
+----
+bucket: openai-dashboard-updates
+prefix: releases/OpenAI-Dashboard-1.18.2.dmg
+----
+
+Expected: 对象不存在；若已存在，必须由发布工具验证其内容与本地完全一致，不得覆盖不一致的版本化 DMG。
+
+* [ ] *Step 3: 调用 Sparkle 安全发布工具*
+
+调用 `cloudflare_r2_publish_sparkle_release`：
+
+[source,text]
+----
+version: 1.18.2
+bucket: openai-dashboard-updates
+public_base_url: https://pub-1c97397d49d14d7992728b27d6f9c5a3.r2.dev
+dmg_path: /Users/xbguan/project/openai-dashboard/.build/release/OpenAI-Dashboard-1.18.2.dmg
+appcast_path: /Users/xbguan/project/openai-dashboard/.build/release/appcast.xml
+sparkle_tool_path: /Users/xbguan/project/openai-dashboard/Tools/sparkle/verify-with-keychain
+dmg_key: releases/OpenAI-Dashboard-1.18.2.dmg
+appcast_key: appcast.xml
+----
+
+Expected: MCP 报告本地签名有效、远端 DMG 大小/哈希/签名有效、远端 appcast 内容与类型有效。
+
+* [ ] *Step 4: 匿名回读验证*
+
+匿名读取 R2 清单和 DMG，核对 HTTP 200、内容类型、版本、URL、长度、SHA-256 和 Sparkle 签名；远端 DMG SHA-256 必须与 `dist/OpenAI 仪表盘-1.18.2.dmg` 一致。
+
+== Task 6: 推送代码、验证首页并清理 GitHub Release
+
+*Files:*
+
+* Push: GitHub `main`
+* Delete externally: GitHub Release `openai-dashboard-v1.17.3`、`openai-dashboard-v1.18.0`、`openai-dashboard-v1.18.1`
+
+*Interfaces:*
+
+* Consumes: Task 5 已验证的 R2 下载地址和本地提交。
+* Produces: GitHub 首页 R2 下载入口、空 Release 列表、保留的历史标签。
+
+* [ ] *Step 1: 最终本地检查*
+
+[source,bash]
+----
+git status --short --branch
+git log -5 --oneline --decorate
+git tag --list 'openai-dashboard-v1.18.2'
+----
+
+Expected: 工作树干净；`main` 只领先预期提交；1.18.2 标签无输出。
+
+* [ ] *Step 2: 推送 main*
+
+[source,bash]
+----
+git push origin main
+----
+
+Expected: 推送成功，远端 `main` 指向本地 HEAD。
+
+* [ ] *Step 3: 验证 GitHub 首页下载入口*
+
+读取 GitHub 仓库主页或远端 `README.adoc`，确认“最新版下载”链接指向 R2 1.18.2 DMG；匿名访问该链接返回已在 Task 5 验证的 DMG。
+
+* [ ] *Step 4: 删除历史 Release，保留标签*
+
+[source,bash]
+----
+gh release delete openai-dashboard-v1.17.3 --repo xbguan/openai-dashboard --yes
+gh release delete openai-dashboard-v1.18.0 --repo xbguan/openai-dashboard --yes
+gh release delete openai-dashboard-v1.18.1 --repo xbguan/openai-dashboard --yes
+----
+
+不得传入 `--cleanup-tag`。
+
+* [ ] *Step 5: 验证发布终态*
+
+[source,bash]
+----
+gh release list --repo xbguan/openai-dashboard --limit 100
+git ls-remote --tags origin 'refs/tags/openai-dashboard-v*'
+git ls-remote --tags origin 'refs/tags/openai-dashboard-v1.18.2'
+----
+
+Expected: Release 列表为空；历史标签仍存在；1.18.2 标签不存在。再次匿名读取 R2 清单与 DMG，确认发布仍可用。
