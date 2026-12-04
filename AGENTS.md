@@ -97,10 +97,10 @@ lipo -create .build/x86_64/release/OpenAIBar .build/arm64/release/OpenAIBar -out
 ### 4.1 本地凭据与升级验收
 
 - Admin Key 只保存在用户 Application Support 目录中的版本化 AES-256-GCM 加密文件。每个用户首次保存时生成随机密钥，密钥文件和密文均限当前用户访问。禁止将个人 Key 或固定解密密钥放入源码、DMG、普通配置或日志。
-- API 余额与 ChatGPT 订阅一律使用非持久 `WKWebsiteDataStore`，禁止使用 `.default()` 或带 identifier 的持久 WebKit 容器。登录 Cookie 仅保存为 Application Support 下的 AES-256-GCM 加密文件，启动时恢复到内存容器；主动退出登录或关闭对应功能时清除。首次安装、重启和升级均不得访问 WebCrypto 钥匙串或弹出钥匙串授权框。
-- App 分发签名固定使用 ad-hoc，不使用代码签名证书或目标 Mac 的钥匙串信任。App 启动和运行期间保存、读取、更换和删除 Admin Key 一律使用本地文件，不访问旧钥匙串条目；首次启动和后续启动都不得出现 App 触发的钥匙串弹窗。此要求适用于每位安装 DMG 的用户。
+- API 余额与 ChatGPT 订阅使用持久 `WKWebsiteDataStore` 保存网页登录态。全新安装首次登录时，WebKit 可以请求一次 WebCrypto 主密钥的钥匙串授权；用户选择「始终允许」后，正常重启和覆盖升级不得再次询问，也不得丢失登录态。
+- 编译签名可以使用钥匙串。App 运行时保存、读取、更换和删除 Admin Key 一律使用本地文件，不访问旧 Admin Key 钥匙串条目。WebKit 自身管理的 WebCrypto 主密钥不属于 Admin Key。此要求适用于每位安装 DMG 的用户。
 - 从钥匙串版本升级允许重新输入一次 Key。之后必须在原配置目录沿用密文、解密密钥和普通设置，存储格式变动必须兼容已有数据。凭据读取异常要提示读取失败。
-- 推送前须在隔离测试环境用实际 DMG 验证全新安装和覆盖升级，包括重启读取、修改设置、更换和清除 Key。覆盖升级不得出现钥匙串弹窗或丢失已保存的配置；未实测不得推送或发布。不得为验收操作本机正式 App。
+- 推送前须在隔离测试环境用实际 DMG 验证全新安装和覆盖升级，包括重启读取、修改设置、更换和清除 Key。首次 WebCrypto 授权后，覆盖升级不得再次出现钥匙串弹窗或丢失已保存的配置与网页登录态；未实测不得推送或发布。不得为验收操作本机正式 App。
 - 卸载使用 `./uninstall.sh` 清理配置目录及旧版遗留条目。
 
 ## 5. 目录与路径
@@ -123,11 +123,11 @@ lipo -create .build/x86_64/release/OpenAIBar .build/arm64/release/OpenAIBar -out
 
 ## 7. 签名与分发
 
-- **App 分发固定使用 ad-hoc 签名**（`codesign --sign -`），禁止使用本地自签名证书。
-  - 自签名证书在其他 Mac 上不是受信任锚点，会引入证书信任与钥匙串授权；ad-hoc 签名不依赖证书、私钥或目标 Mac 的钥匙串。
-  - 运行时解密凭据不依赖代码签名、程序指纹或 App 版本；不同版本的 ad-hoc 签名变化不得影响已有配置和凭据。
-  - `build.sh` 必须在签名后执行 `codesign --verify --deep --strict`，并运行 `Tests/test-distribution-signing.sh` 确认 `Signature=adhoc` 且主程序不导入 Keychain item API。
-  - App 签名不访问钥匙串；`make-dmg.sh` 生成 Sparkle 更新签名时仍可在发布机访问 Sparkle 私钥，这一构建行为不会进入终端用户 App。
+- **签名用本地自签名证书 `OpenAIBar Local Signing`，不用 ad-hoc**（v1.4.3 起）。
+  - 签名标识用于分发和校验，也让 WebKit WebCrypto 钥匙串的「始终允许」授权能跨重启与升级保持。运行时解密 Admin Key 不依赖证书、程序指纹或 App 版本。
+  - `build.sh` 找不到证书时必须停止打包，不得回退 ad-hoc。
+  - 证书存于本机登录钥匙串，10 年有效（codeSigning EKU）。换机器或重装系统时须迁移或重建同一发布身份。
+  - 证书签名必须前台、沙箱外运行 `make-dmg.sh`；codesign 需要访问发布机钥匙串。
 - 本机无 Apple 开发者证书，做不了公证。用户首次打开需右键 → 打开，或 `xattr -cr "/Applications/OpenAI 仪表盘.app"`
 - 这段说明已印在 DMG 背景图底部，无需额外告知
 
@@ -160,9 +160,9 @@ lipo -create .build/x86_64/release/OpenAIBar .build/arm64/release/OpenAIBar -out
 
 **存储与隐私**
 
-- 登录 Cookie 分别以 AES-256-GCM 密文保存在 `~/Library/Application Support/OpenAIApiDashboard/WebSessions/credit.enc` 与 `subscription.enc`；密钥文件和密文均限当前用户访问，App 不保存账号密码、验证码或 MFA，不上传 Cookie
-- WebKit 只使用内存容器，不写 `~/Library/WebKit/com.xbguan.openai-api-dashboard`，不创建或读取 WebCrypto 主密钥；旧版持久容器仅由 `uninstall.sh` 清理
-- 设置里「退出登录」会同时清除内存 WebKit 数据和对应加密 Cookie 文件
+- 登录态由 WebKit 持久容器管理；API 余额使用默认容器，ChatGPT 订阅使用固定 identifier 的独立容器。App 不读、不导出、不上传 Cookie，也不保存账号密码、验证码或 MFA
+- WebKit 可在首次登录时创建或读取 WebCrypto 主密钥；固定代码签名用于保证「始终允许」授权跨重启与升级有效
+- 设置里「退出登录」会调用 `removeData(ofTypes: allWebsiteDataTypes)` 清除对应的 WebKit 登录态；`uninstall.sh` 一并删除相关目录
 - 该功能默认关闭（`AppConfig.showCredit = false`），必须用户显式开启
 
 **已知会失效的情形**

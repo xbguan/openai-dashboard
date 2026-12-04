@@ -1,8 +1,8 @@
 #!/bin/zsh
 # 彻底卸载「OpenAI 仪表盘」
 #
-# 只把 App 拖进废纸篓是不够的 —— 旧版钥匙串条目、配置目录中的
-# 加密凭据与登录态、旧版 WebKit 数据都不会跟着走，这个脚本把它们一起清干净。
+# 只把 App 拖进废纸篓是不够的 —— 钥匙串条目、配置目录和
+# WebKit 登录态都不会跟着走，这个脚本把它们一起清干净。
 #
 #   ./uninstall.sh              列出将删除的内容，确认后执行
 #   ./uninstall.sh --yes        跳过确认
@@ -17,7 +17,7 @@ PREVIOUS_ACCOUNT="openai-admin-key-v2"
 LEGACY_ACCOUNT="openai-admin-key"
 LEGACY_SERVICE="com.xbguan.openaibar"      # 早期版本用过的服务名
 CONFIG_DIR="${HOME}/Library/Application Support/OpenAIApiDashboard"
-WEBKIT_DIR="${HOME}/Library/WebKit/${BUNDLE_ID}"          # 旧版 WebKit 登录态
+WEBKIT_DIR="${HOME}/Library/WebKit/${BUNDLE_ID}"          # 平台登录态（余额功能）
 CACHES_DIR="${HOME}/Library/Caches/${BUNDLE_ID}"
 TRASH_DIR="${HOME}/.Trash"
 
@@ -64,9 +64,9 @@ else
   echo "  4) 配置目录 → 不存在，跳过"
 fi
 if [[ -d "$WEBKIT_DIR" ]]; then
-  echo "  5) 旧版数据 → 删除 ${WEBKIT_DIR}（旧版 WebKit 登录态）"
+  echo "  5) 登录态   → 删除 ${WEBKIT_DIR}（余额功能的平台登录态）"
 else
-  echo "  5) 旧版数据 → 不存在，跳过"
+  echo "  5) 登录态   → 不存在，跳过"
 fi
 
 if [[ $DRY_RUN -eq 1 ]]; then

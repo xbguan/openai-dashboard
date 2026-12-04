@@ -20,8 +20,7 @@ final class SubscriptionBridge: NSObject, WKScriptMessageHandler, WKNavigationDe
     static let pageURL = URL(string: "https://chatgpt.com/settings/usage")!
     static let loginURL = URL(string: "https://chatgpt.com/auth/login?next=%2Fsettings%2Fusage")!
     private static let analyticsURL = URL(string: "https://chatgpt.com/settings/usage?tab=analytics")!
-    private let session = WebSessionController(directory: ConfigStore.user.webSessionsDirectory,
-                                               kind: .subscription)
+    private let store = WebSessionDataStores.subscription
     private var webView: WKWebView?
     private var hostWindow: NSWindow?
     private var loginWindow: NSWindow?
@@ -30,7 +29,6 @@ final class SubscriptionBridge: NSObject, WKScriptMessageHandler, WKNavigationDe
     private var lastLoad: Date?
     private var enabled = false
     private var clearingSession = false
-    private var operationID = 0
 
     func start() {
         guard !enabled, !clearingSession else { return }
@@ -38,7 +36,6 @@ final class SubscriptionBridge: NSObject, WKScriptMessageHandler, WKNavigationDe
     }
 
     func stop() {
-        operationID += 1
         enabled = false
         timeout?.invalidate()
         timeout = nil
@@ -59,24 +56,11 @@ final class SubscriptionBridge: NSObject, WKScriptMessageHandler, WKNavigationDe
         guard enabled else { return }
         if !force && (state == .loading || state == .needsLogin || loginWindow != nil) { return }
         if !force, let lastLoad, Date().timeIntervalSince(lastLoad) < 60 { return }
-        operationID += 1
-        let currentOperationID = operationID
         lastLoad = .now
         state = .loading
-        Task { @MainActor [weak self] in
-            guard let self else { return }
-            do {
-                try await self.session.prepare()
-            } catch {
-                guard self.operationID == currentOperationID else { return }
-                self.state = .failed("登录态读取失败，请重新登录")
-                return
-            }
-            guard self.operationID == currentOperationID, self.enabled else { return }
-            let view = self.ensureWebView()
-            view.load(URLRequest(url: Self.pageURL))
-            self.startTimeout()
-        }
+        let view = ensureWebView()
+        view.load(URLRequest(url: Self.pageURL))
+        startTimeout()
     }
 
     private func startTimeout() {
@@ -98,21 +82,8 @@ final class SubscriptionBridge: NSObject, WKScriptMessageHandler, WKNavigationDe
             NSApp.activate(ignoringOtherApps: true)
             return
         }
-        operationID += 1
-        let currentOperationID = operationID
         state = .loading
-        Task { @MainActor [weak self] in
-            guard let self else { return }
-            do {
-                try await self.session.prepare()
-            } catch {
-                guard self.operationID == currentOperationID else { return }
-                self.state = .failed("登录态读取失败，请重新登录")
-                return
-            }
-            guard self.operationID == currentOperationID, self.enabled else { return }
-            self.openLoginWindow()
-        }
+        openLoginWindow()
     }
 
     private func openLoginWindow() {
@@ -121,7 +92,7 @@ final class SubscriptionBridge: NSObject, WKScriptMessageHandler, WKNavigationDe
         let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1000, height: 760),
                               styleMask: [.titled, .closable, .resizable],
                               backing: .buffered, defer: false)
-        window.title = "登录 ChatGPT（登录态加密保存在本机）"
+        window.title = "登录 ChatGPT（仅用于订阅用量，登录态只存在本机）"
         window.contentView = view
         window.isReleasedWhenClosed = false
         window.delegate = self
@@ -138,18 +109,20 @@ final class SubscriptionBridge: NSObject, WKScriptMessageHandler, WKNavigationDe
         stop()
         clearingSession = true
         state = .loading
-        Task { @MainActor [weak self] in
-            guard let self else { return }
-            await self.session.clear()
-            self.lastLoad = nil
-            self.clearingSession = false
-            self.state = .off
+        let types = WKWebsiteDataStore.allWebsiteDataTypes()
+        store.removeData(ofTypes: types, modifiedSince: .distantPast) { [weak self] in
+            Task { @MainActor [weak self] in
+                guard let self else { return }
+                self.lastLoad = nil
+                self.clearingSession = false
+                self.state = .off
+            }
         }
     }
 
     private func makeWebView() -> WKWebView {
         let config = WKWebViewConfiguration()
-        config.websiteDataStore = session.dataStore
+        config.websiteDataStore = store
         config.userContentController.add(self, name: "subscription")
         config.userContentController.addUserScript(
             WKUserScript(source: Self.hookJS, injectionTime: .atDocumentStart, forMainFrameOnly: true))
@@ -196,14 +169,10 @@ final class SubscriptionBridge: NSObject, WKScriptMessageHandler, WKNavigationDe
             timeout = nil
             state = .ready
             if loginWindow != nil {
-                Task { @MainActor [weak self] in
-                    guard let self else { return }
-                    try? await self.session.persist()
-                    self.loginWindow?.close()
-                    self.loginWindow = nil
-                    self.loginView = nil
-                    self.refresh(force: true)
-                }
+                loginWindow?.close()
+                loginWindow = nil
+                loginView = nil
+                refresh(force: true)
             } else if let analyticsURL = Self.analyticsPage(afterResponse: path, at: message.webView?.url) {
                 message.webView?.load(URLRequest(url: analyticsURL))
             }

@@ -94,7 +94,6 @@ struct ConfigStore {
     let base: URL
     var directory: URL { base.appendingPathComponent("OpenAIApiDashboard", isDirectory: true) }
     var credentials: KeyStore { KeyStore(directory: directory.appendingPathComponent("Credentials")) }
-    var webSessionsDirectory: URL { directory.appendingPathComponent("WebSessions", isDirectory: true) }
     var fileURL: URL { directory.appendingPathComponent("config.json") }
     private var legacyFileURL: URL { base.appendingPathComponent("OpenAIBar/config.json") }
 
