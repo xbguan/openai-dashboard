@@ -1,0 +1,71 @@
+= OpenAI 仪表盘 1.18.2 Cloudflare R2 发布设计
+:toc: left
+:sectnums:
+
+== 目标
+
+发布 OpenAI 仪表盘 1.18.2，并把 Sparkle 更新清单与 DMG 下载从 GitHub 完全迁移到独立的 Cloudflare R2 存储桶 `openai-dashboard-updates`。
+
+== 已确认决策
+
+* 版本号为 `1.18.2`，构建号为 `81`。
+* Sparkle 更新清单固定读取 `https://pub-1c97397d49d14d7992728b27d6f9c5a3.r2.dev/appcast.xml`。
+* DMG 固定发布到 `https://pub-1c97397d49d14d7992728b27d6f9c5a3.r2.dev/releases/OpenAI-Dashboard-1.18.2.dmg`。
+* GitHub 只接收代码提交；不创建 GitHub Release，不创建 Git 标签，也不更新仓库根目录的旧 `appcast.xml`。
+* 采用立即硬切：1.18.1 及更早版本不会自动发现 1.18.2，用户必须手动安装一次 1.18.2；从 1.18.2 开始，后续自动更新全部读取 R2。
+
+== 修改范围
+
+=== 应用与构建配置
+
+`Resources/Info.plist`::
+将 `CFBundleShortVersionString` 升级为 `1.18.2`，将 `CFBundleVersion` 升级为 `81`，并把 `SUFeedURL` 改为 R2 的 `/appcast.xml`。
+
+`make-dmg.sh`::
+将 `generate_appcast` 的下载地址前缀改为 R2 的 `/releases/`，继续生成 `.build/release/OpenAI-Dashboard-1.18.2.dmg` 和签名的 `.build/release/appcast.xml`。
+
+=== 文档与规约
+
+`AGENTS.md`::
+将 GitHub Release、标签和 GitHub 更新源规约改为 R2 发布规约，保留 GitHub 代码推送规则，并记录 1.18.1 及更早版本需要手动安装 1.18.2 的迁移限制。
+
+`README.adoc` 与 `docs/README.html`::
+更新当前版本、安装包名称、更新源说明、构建产物说明和发布流程。
+
+仓库根目录 `appcast.xml`::
+保持 1.18.1 的历史内容不变，不再作为 1.18.2 及后续版本的发布源。
+
+== 发布数据流
+
+. `./make-dmg.sh --rebuild` 分别为 `x86_64` 与 `arm64` 编译并合并通用二进制。
+. 打包脚本生成中文名本地交付包 `dist/OpenAI 仪表盘-1.18.2.dmg`。
+. 打包脚本复制同内容的英文名发布包 `.build/release/OpenAI-Dashboard-1.18.2.dmg`，并生成 Sparkle EdDSA 签名清单。
+. 本地完成测试、签名、架构、依赖、DMG 和隔离升级验证后提交并推送代码。
+. R2 发布工具先上传版本化 DMG，验证远端哈希与 Sparkle 签名，再最后覆盖 `/appcast.xml`。
+. 通过匿名 HTTPS 重新读取清单与 DMG，核对下载地址、版本、长度、SHA-256 和签名。
+
+== 失败处理与原子性
+
+* DMG 上传或远端校验失败时不得更新 `/appcast.xml`，现有 R2 清单保持不变。
+* `/appcast.xml` 只在版本化 DMG 可匿名下载且校验通过后覆盖。
+* R2 发布失败时不创建 GitHub Release 或标签作为替代渠道，修复后重新执行 R2 发布。
+* 若新清单发布后发现严重问题，停止继续分发并发布更高补丁版本；不覆盖已发布的版本化 DMG 内容。
+
+== 验收标准
+
+* `swift test` 通过。
+* `hdiutil verify` 通过。
+* DMG 内 App 的 `codesign --verify --deep --strict` 通过。
+* 主程序与 Sparkle 框架包含 `x86_64` 和 `arm64`。
+* `otool -L` 只包含系统依赖和 App 内签名的 `Sparkle.framework`。
+* 在 `/private/tmp/` 隔离目录中完成全新安装、手动覆盖升级、重启读取、修改设置、更换和清除 Admin Key 的验证，不操作正式 App。
+* `dist/` 只保留 `OpenAI 仪表盘-1.18.2.dmg`。
+* R2 的 `/appcast.xml` 与 `/releases/OpenAI-Dashboard-1.18.2.dmg` 可匿名访问，清单指向 R2 DMG，远端 DMG 与本地 DMG 的 SHA-256 一致。
+* GitHub 没有 `openai-dashboard-v1.18.2` 标签和 1.18.2 Release。
+
+== 非目标
+
+* 不为 1.18.1 及更早版本提供自动迁移桥接。
+* 不创建 Cloudflare Worker、自定义域名或 CDN 缓存规则。
+* 不修改应用更新界面和 Sparkle 运行逻辑。
+* 不改动与发布链路无关的业务功能。
