@@ -12,7 +12,8 @@ import WebKit
 ///   {"total_granted":16.0,"total_used":3.49,"total_available":12.51,...}
 ///
 /// 所以这里不保存任何密码，也不保存 cookie 明文：用一个隐藏的 WKWebView 打开平台账单页，
-/// 让页面自己发那个请求，我们在 documentStart 注入钩子把**响应体**截下来。
+/// 让页面自己发那个请求，我们在 documentStart 注入钩子把**响应体**截下来。WebKit
+/// 使用内存容器，登录 cookie 由 App 以 AES-256-GCM 加密文件跨重启恢复，不访问钥匙串。
 ///
 /// 关键约束：不能自己发这个请求。从页面上下文 fetch api.openai.com 会被 CORS 挡掉
 /// （实测报 "Load failed"），所以只能「截」不能「发」。
@@ -48,6 +49,8 @@ final class CreditBridge: NSObject {
 
     private var webView: WKWebView?
     private var hostWindow: NSWindow?
+    private let session = WebSessionController(directory: ConfigStore.user.webSessionsDirectory,
+                                               kind: .credit)
     private var timeoutTimer: Timer?
     private var settleTimer: Timer?
     private var lastLoadAt: Date?
@@ -56,6 +59,7 @@ final class CreditBridge: NSObject {
     /// 世代号：每次 start()/stop() 递增。异步回调（clearSession）凭它判断
     /// 「在我等待期间世界是不是已经变了」，变了就作废，避免把当前状态改乱。
     private var generation = 0
+    private var loadID = 0
 
     // MARK: 生命周期
 
@@ -69,6 +73,7 @@ final class CreditBridge: NSObject {
 
     func stop() {
         generation += 1
+        loadID += 1
         timeoutTimer?.invalidate()
         timeoutTimer = nil
         settleTimer?.invalidate()
@@ -114,10 +119,28 @@ final class CreditBridge: NSObject {
     // MARK: 加载
 
     private func load() {
-        let view = ensureWebView()
+        loadID += 1
+        let currentLoadID = loadID
         lastLoadAt = Date()
         didLoadGrantDetails = false
         state = .loading
+
+        Task { @MainActor [weak self] in
+            guard let self else { return }
+            do {
+                try await self.session.prepare()
+            } catch {
+                guard self.loadID == currentLoadID else { return }
+                self.state = .failed("登录态读取失败，请重新登录")
+                return
+            }
+            guard self.loadID == currentLoadID, self.hasStarted else { return }
+            self.beginPageLoad()
+        }
+    }
+
+    private func beginPageLoad() {
+        let view = ensureWebView()
         view.load(URLRequest(url: Self.pageURL))
 
         timeoutTimer?.invalidate()
@@ -138,8 +161,7 @@ final class CreditBridge: NSObject {
         if let webView { return webView }
 
         let cfg = WKWebViewConfiguration()
-        // 用默认存储：登录态落在 App 自己的 WebKit 容器里，重启后仍有效
-        cfg.websiteDataStore = .default()
+        cfg.websiteDataStore = session.dataStore
         cfg.userContentController.add(self, name: "credit")
         cfg.userContentController.addUserScript(
             WKUserScript(source: Self.hookJS, injectionTime: .atDocumentStart, forMainFrameOnly: false))
@@ -201,25 +223,40 @@ final class CreditBridge: NSObject {
     /// 登录态清除（设置里「退出登录」）
     func clearSession(_ done: (() -> Void)? = nil) {
         let gen = generation
-        let store = WKWebsiteDataStore.default()
-        let types = WKWebsiteDataStore.allWebsiteDataTypes()
-        store.removeData(ofTypes: types, modifiedSince: .distantPast) { [weak self] in
-            Task { @MainActor [weak self] in
-                guard let self else { return }
-                // 清理期间发生过 stop()/start()（比如用户「关掉又马上打开」）：
-                // 本次清理结果作废，别把正在进行的加载状态改乱。
-                guard self.generation == gen else { return }
-                self.available = nil
-                self.granted = nil
-                self.used = nil
-                self.expiry = nil
-                self.updatedAt = nil
-                self.lastKnown = nil
-                self.lastLoadAt = nil
-                // 开关仍开着（= 在设置里点「退出登录」而不是关开关）→ 回到「需要登录」，
-                // 否则会停在 .idle，界面永远显示「正在读取余额…」。
-                if self.hasStarted { self.state = .needsLogin }
-                done?()
+        Task { @MainActor [weak self] in
+            guard let self else { return }
+            await self.session.clear()
+            // 清理期间发生过 stop()/start()（比如用户「关掉又马上打开」）：
+            // 本次清理结果作废，别把正在进行的加载状态改乱。
+            guard self.generation == gen else { return }
+            self.available = nil
+            self.granted = nil
+            self.used = nil
+            self.expiry = nil
+            self.updatedAt = nil
+            self.lastKnown = nil
+            self.lastLoadAt = nil
+            // 开关仍开着（= 在设置里点「退出登录」而不是关开关）→ 回到「需要登录」，
+            // 否则会停在 .idle，界面永远显示「正在读取余额…」。
+            if self.hasStarted { self.state = .needsLogin }
+            done?()
+        }
+    }
+
+    func showLogin(onFinished: @escaping () -> Void) {
+        Task { @MainActor [weak self] in
+            guard let self else { return }
+            do {
+                try await self.session.prepare()
+            } catch {
+                self.state = .failed("登录态读取失败，请重新登录")
+                return
+            }
+            CreditLoginWindow.show(dataStore: self.session.dataStore) { [weak self] in
+                Task { @MainActor [weak self] in
+                    if let self { try? await self.session.persist() }
+                    onFinished()
+                }
             }
         }
     }
@@ -459,14 +496,14 @@ struct CreditExpiry {
 // MARK: - 登录窗口
 //
 // 登录必须由用户自己在窗口里完成（账号密码 / 验证码 / MFA 我们不碰）。
-// 窗口里的 WebView 与隐藏 WebView 共用 .default() 存储，登录完 cookie 立刻互通。
+// 窗口里的 WebView 与隐藏 WebView 共用同一个内存存储，登录完 cookie 立刻互通。
 
 @MainActor
 enum CreditLoginWindow {
     private static var retained: NSWindow?
     private static var watcher: LoginWatcher?
 
-    static func show(onFinished: @escaping () -> Void) {
+    static func show(dataStore: WKWebsiteDataStore, onFinished: @escaping () -> Void) {
         if let w = retained {
             w.makeKeyAndOrderFront(nil)
             NSApp.activate(ignoringOtherApps: true)
@@ -474,13 +511,13 @@ enum CreditLoginWindow {
         }
 
         let cfg = WKWebViewConfiguration()
-        cfg.websiteDataStore = .default()
+        cfg.websiteDataStore = dataStore
         let view = WKWebView(frame: NSRect(x: 0, y: 0, width: 1000, height: 760), configuration: cfg)
 
         let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1000, height: 760),
                               styleMask: [.titled, .closable, .resizable],
                               backing: .buffered, defer: false)
-        window.title = "登录 OpenAI 平台（仅用于读取余额，登录态只存在本机）"
+        window.title = "登录 OpenAI 平台（登录态加密保存在本机）"
         window.contentView = view
         window.isReleasedWhenClosed = false
         window.center()

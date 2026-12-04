@@ -97,6 +97,7 @@ lipo -create .build/x86_64/release/OpenAIBar .build/arm64/release/OpenAIBar -out
 ### 4.1 本地凭据与升级验收
 
 - Admin Key 只保存在用户 Application Support 目录中的版本化 AES-256-GCM 加密文件。每个用户首次保存时生成随机密钥，密钥文件和密文均限当前用户访问。禁止将个人 Key 或固定解密密钥放入源码、DMG、普通配置或日志。
+- API 余额与 ChatGPT 订阅一律使用非持久 `WKWebsiteDataStore`，禁止使用 `.default()` 或带 identifier 的持久 WebKit 容器。登录 Cookie 仅保存为 Application Support 下的 AES-256-GCM 加密文件，启动时恢复到内存容器；主动退出登录或关闭对应功能时清除。首次安装、重启和升级均不得访问 WebCrypto 钥匙串或弹出钥匙串授权框。
 - App 分发签名固定使用 ad-hoc，不使用代码签名证书或目标 Mac 的钥匙串信任。App 启动和运行期间保存、读取、更换和删除 Admin Key 一律使用本地文件，不访问旧钥匙串条目；首次启动和后续启动都不得出现 App 触发的钥匙串弹窗。此要求适用于每位安装 DMG 的用户。
 - 从钥匙串版本升级允许重新输入一次 Key。之后必须在原配置目录沿用密文、解密密钥和普通设置，存储格式变动必须兼容已有数据。凭据读取异常要提示读取失败。
 - 推送前须在隔离测试环境用实际 DMG 验证全新安装和覆盖升级，包括重启读取、修改设置、更换和清除 Key。覆盖升级不得出现钥匙串弹窗或丢失已保存的配置；未实测不得推送或发布。不得为验收操作本机正式 App。
@@ -159,8 +160,9 @@ lipo -create .build/x86_64/release/OpenAIBar .build/arm64/release/OpenAIBar -out
 
 **存储与隐私**
 
-- 登录态在 `~/Library/WebKit/com.xbguan.openai-api-dashboard`，由 WebKit 管理；App 不读、不导出、不上传
-- 设置里「退出登录」会 `removeData(ofTypes: allWebsiteDataTypes)`；`uninstall.sh` 一并删除该目录
+- 登录 Cookie 分别以 AES-256-GCM 密文保存在 `~/Library/Application Support/OpenAIApiDashboard/WebSessions/credit.enc` 与 `subscription.enc`；密钥文件和密文均限当前用户访问，App 不保存账号密码、验证码或 MFA，不上传 Cookie
+- WebKit 只使用内存容器，不写 `~/Library/WebKit/com.xbguan.openai-api-dashboard`，不创建或读取 WebCrypto 主密钥；旧版持久容器仅由 `uninstall.sh` 清理
+- 设置里「退出登录」会同时清除内存 WebKit 数据和对应加密 Cookie 文件
 - 该功能默认关闭（`AppConfig.showCredit = false`），必须用户显式开启
 
 **已知会失效的情形**

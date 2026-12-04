@@ -792,7 +792,7 @@ struct MenuContentView: View {
                 Chip(text: "需要登录", tint: .orange)
                 Spacer()
             }
-            Text("官方暂未开放使用 ADMIN KEY 获取余额的能力。登录一次 OpenAI 平台即可显示真实余额；登录态只存在本机，App 不保存密码，也不保存 cookie 明文。")
+            Text("官方暂未开放使用 ADMIN KEY 获取余额的能力。登录一次 OpenAI 平台即可显示真实余额；登录 Cookie 加密保存在本机并只恢复到内存 WebKit，App 不保存密码，也不访问钥匙串。")
                 .font(.system(size: 10.5))
                 .foregroundStyle(TextTone.secondary(scheme))
                 .fixedSize(horizontal: false, vertical: true)
@@ -1415,7 +1415,7 @@ struct SettingsForm: View {
                         .labelsHidden().toggleStyle(.switch).controlSize(.small)
 
                 }
-                hint("余额通过本机的 OpenAI 平台登录会话读取，Admin Key 无法读取余额。登录态由本机 WebKit 管理，App 不保存密码或明文 Cookie。关闭开关后会清除平台登录态，下次需要重新登录。")
+                hint("余额通过本机的 OpenAI 平台登录会话读取，Admin Key 无法读取余额。登录 Cookie 加密保存在本机并只恢复到内存 WebKit，App 不保存密码或明文 Cookie，也不访问钥匙串。关闭开关后会清除平台登录态，下次需要重新登录。")
                 HStack {
                     Text("OpenAI 平台")
                     Spacer()
@@ -1434,7 +1434,7 @@ struct SettingsForm: View {
                     Spacer()
                     Text(subscriptionStatus).foregroundStyle(TextTone.secondary(scheme))
                 }
-                hint("订阅数据来自本软件内登录的 ChatGPT 网页会话；登录态由本机 WebKit 单独管理，不依赖本机 Codex，也不复用 API 余额的平台登录。")
+                hint("订阅数据来自本软件内登录的 ChatGPT 网页会话；登录 Cookie 加密保存在本机并只恢复到独立的内存 WebKit，不访问钥匙串，不依赖本机 Codex，也不复用 API 余额的平台登录。")
                 HStack(spacing: 10) {
                     Button(model.subscriptionLoginInProgress ? "返回登录窗口" : "登录 ChatGPT") {
                         model.loginForSubscription()

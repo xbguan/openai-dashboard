@@ -332,7 +332,7 @@ final class AppModel: ObservableObject {
         } else if creditBridge.state == .off {
             creditBridge.start()
         }
-        CreditLoginWindow.show { [weak self] in
+        creditBridge.showLogin { [weak self] in
             // 登录窗口刚关，cookie 可能还没完全同步到隐藏 WebView，稍等再重查，
             // 否则 forceReload 可能又带着旧（无）登录态被判成「需要登录」。
             DispatchQueue.main.asyncAfter(deadline: .now() + 1.0) {

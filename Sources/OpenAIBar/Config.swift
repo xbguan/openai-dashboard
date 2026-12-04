@@ -63,13 +63,30 @@ struct AppConfig: Codable {
 struct ConfigStore {
     static let user: ConfigStore = {
         let args = CommandLine.arguments
-        if let index = args.firstIndex(of: "--qa-application-support") {
-            precondition(index + 1 < args.count, "Missing QA application support path")
-            let base = URL(fileURLWithPath: args[index + 1], isDirectory: true)
-                .standardizedFileURL.resolvingSymlinksInPath()
-            precondition(base.path.hasPrefix("/tmp/") || base.path.hasPrefix("/private/tmp/"),
-                         "QA data must stay in the temporary directory")
-            return ConfigStore(base: base)
+        let bundleURL = Bundle.main.bundleURL
+        let markerURL = QAApplicationSupport.markerURL(for: bundleURL)
+        let markerContents = try? String(contentsOf: markerURL, encoding: .utf8)
+        do {
+            if let selection = try QAApplicationSupport.resolve(
+                arguments: args,
+                bundleURL: bundleURL,
+                markerContents: markerContents
+            ) {
+                if selection.shouldPersist {
+                    do {
+                        try selection.baseURL.path.write(to: markerURL, atomically: true, encoding: .utf8)
+                        try FileManager.default.setAttributes([.posixPermissions: 0o600],
+                                                              ofItemAtPath: markerURL.path)
+                    } catch {
+                        preconditionFailure("Failed to persist QA application support path")
+                    }
+                }
+                return ConfigStore(base: selection.baseURL)
+            }
+        } catch QAApplicationSupport.ResolutionError.missingPath {
+            preconditionFailure("Missing QA application support path")
+        } catch {
+            preconditionFailure("QA data must stay in the temporary directory")
         }
         return ConfigStore(base: FileManager.default.urls(for: .applicationSupportDirectory,
                                                            in: .userDomainMask)[0])
@@ -77,6 +94,7 @@ struct ConfigStore {
     let base: URL
     var directory: URL { base.appendingPathComponent("OpenAIApiDashboard", isDirectory: true) }
     var credentials: KeyStore { KeyStore(directory: directory.appendingPathComponent("Credentials")) }
+    var webSessionsDirectory: URL { directory.appendingPathComponent("WebSessions", isDirectory: true) }
     var fileURL: URL { directory.appendingPathComponent("config.json") }
     private var legacyFileURL: URL { base.appendingPathComponent("OpenAIBar/config.json") }
 
