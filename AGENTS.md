@@ -82,7 +82,7 @@ lipo -create .build/x86_64/release/OpenAIBar .build/arm64/release/OpenAIBar -out
 - iOS 27 仅作为毛玻璃材质的视觉参考。字号和控件密度按 macOS 桌面场景设计，参考 [CC Switch 4.0.25 的字体层级](https://github.com/farion1231/cc-switch/blob/v4.0.25/tailwind.config.cjs#L181-L191)。本项目设置页使用 14pt 分组标题、13pt 正文、12pt 常规字重外观选项、11pt 提示、32pt 输入框。区内操作复用「订阅设置」紧凑按钮。
 - 保留内联提示和外观预览卡。右侧设置正文可上下滚动，但不显示滚动条。导航选中态用品牌色，键盘导航时保留可见焦点。参照 [Apple 无障碍设计指南](https://developer.apple.com/design/human-interface-guidelines/accessibility) 检查两种外观下的可读性和键盘操作。
 - 以完整 API 页为尺寸基准，常规屏幕一屏展示；可视高度不足时优先保证内容可达，仅右侧允许滚动。
-- 系统菜单栏只显示状态图标，金额只在 API 内容区展示。
+- 系统菜单栏显示状态图标，并在已取得数据时显示 `API 剩余金额 / Codex 本周剩余额度`，格式为 `$34.38 / 32%`。缺少一项时只显示另一项，两项都缺失时只显示图标；刷新失败保留本次运行中最近一次成功值。
 - 设置「通用」组第一行显示当前版本和更新按钮，最后一行显示「在程序坞显示」。版本栏仅保留一行，检查失败用短暂吐司提示。启动时、运行期间每 8 小时自动查询更新；未发现新版时显示「检查更新」，仅手动检查后用短暂吐司提示「已是最新版本」，后台检查不提示。发现新版时显示主题绿色文字的「更新至 vX.X.X」。查询不下载，点击更新按钮后才由 Sparkle 下载、安装并在用户确认时重启。
 
 ### 图标规范
@@ -97,7 +97,7 @@ lipo -create .build/x86_64/release/OpenAIBar .build/arm64/release/OpenAIBar -out
 ### 4.1 本地凭据与升级验收
 
 - Admin Key 只保存在用户 Application Support 目录中的版本化 AES-256-GCM 加密文件。每个用户首次保存时生成随机密钥，密钥文件和密文均限当前用户访问。禁止将个人 Key 或固定解密密钥放入源码、DMG、普通配置或日志。
-- 编译签名可以使用钥匙串。App 运行时保存、读取、更换和删除 Admin Key 一律使用本地文件，不访问旧钥匙串条目。此要求适用于每位安装 DMG 的用户。
+- App 分发签名固定使用 ad-hoc，不使用代码签名证书或目标 Mac 的钥匙串信任。App 启动和运行期间保存、读取、更换和删除 Admin Key 一律使用本地文件，不访问旧钥匙串条目；首次启动和后续启动都不得出现 App 触发的钥匙串弹窗。此要求适用于每位安装 DMG 的用户。
 - 从钥匙串版本升级允许重新输入一次 Key。之后必须在原配置目录沿用密文、解密密钥和普通设置，存储格式变动必须兼容已有数据。凭据读取异常要提示读取失败。
 - 推送前须在隔离测试环境用实际 DMG 验证全新安装和覆盖升级，包括重启读取、修改设置、更换和清除 Key。覆盖升级不得出现钥匙串弹窗或丢失已保存的配置；未实测不得推送或发布。不得为验收操作本机正式 App。
 - 卸载使用 `./uninstall.sh` 清理配置目录及旧版遗留条目。
@@ -122,31 +122,11 @@ lipo -create .build/x86_64/release/OpenAIBar .build/arm64/release/OpenAIBar -out
 
 ## 7. 签名与分发
 
-- **签名用本地自签名证书 `OpenAIBar Local Signing`，不用 ad-hoc**（v1.4.3 起）。
-  - 签名标识用于分发和校验。运行时解密凭据不依赖证书、程序指纹或 App 版本。
-  - `build.sh` 找不到证书时必须停止打包，不得回退 ad-hoc。
-  - 证书存于本机登录钥匙串，10 年有效（codeSigning EKU）。**换机器 / 重装系统需重建**：
-    ```bash
-    # 生成自签名证书并导入（-T 预授权 codesign 访问私钥）
-    openssl req -x509 -newkey rsa:2048 -keyout /tmp/oai-key.pem -out /tmp/oai-cert.pem \
-      -days 3650 -nodes -config <(cat <<'EOF'
-    [req]
-    distinguished_name = dn
-    x509_extensions = v3_req
-    prompt = no
-    [dn]
-    CN = OpenAIBar Local Signing
-    [v3_req]
-    keyUsage = digitalSignature
-    extendedKeyUsage = codeSigning
-    basicConstraints = CA:false
-    EOF
-    )
-    openssl pkcs12 -export -legacy -out /tmp/oai-sign.p12 -inkey /tmp/oai-key.pem -in /tmp/oai-cert.pem -passout pass:oai-local -name "OpenAIBar Local Signing"
-    security import /tmp/oai-sign.p12 -k ~/Library/Keychains/login.keychain-db -P oai-local -T /usr/bin/codesign
-    security add-trusted-cert -d -r trustRoot -p codeSign -k ~/Library/Keychains/login.keychain-db /tmp/oai-cert.pem
-    ```
-  - ⚠️ **证书签名必须前台 + 沙箱外跑 `make-dmg.sh`**：codesign 要访问钥匙串，沙箱内会报 `errSecInternalComponent`（`login.keychain-db file-delete` 被拦）。后台任务（run_in_background）里沙箱绕过不生效。
+- **App 分发固定使用 ad-hoc 签名**（`codesign --sign -`），禁止使用本地自签名证书。
+  - 自签名证书在其他 Mac 上不是受信任锚点，会引入证书信任与钥匙串授权；ad-hoc 签名不依赖证书、私钥或目标 Mac 的钥匙串。
+  - 运行时解密凭据不依赖代码签名、程序指纹或 App 版本；不同版本的 ad-hoc 签名变化不得影响已有配置和凭据。
+  - `build.sh` 必须在签名后执行 `codesign --verify --deep --strict`，并运行 `Tests/test-distribution-signing.sh` 确认 `Signature=adhoc` 且主程序不导入 Keychain item API。
+  - App 签名不访问钥匙串；`make-dmg.sh` 生成 Sparkle 更新签名时仍可在发布机访问 Sparkle 私钥，这一构建行为不会进入终端用户 App。
 - 本机无 Apple 开发者证书，做不了公证。用户首次打开需右键 → 打开，或 `xattr -cr "/Applications/OpenAI 仪表盘.app"`
 - 这段说明已印在 DMG 背景图底部，无需额外告知
 
@@ -154,7 +134,7 @@ lipo -create .build/x86_64/release/OpenAIBar .build/arm64/release/OpenAIBar -out
 
 - Sparkle 2.10.1 的官方发布包存于 `Vendor/Sparkle/` 与 `Tools/sparkle/`；本项目只允许它作为额外的内嵌框架依赖，必须保留通用架构和框架内符号链接。
 - 更新清单固定读取 `https://pub-1c97397d49d14d7992728b27d6f9c5a3.r2.dev/appcast.xml`；清单中的 DMG 从同一 R2 域名的 `releases/` 下载。网络不通时提示失败并允许重试，不使用未受控的第三方镜像作为运行时更新源。1.18.1 及更早版本需手动安装一次 1.18.2。
-- 更新包与更新清单使用 Sparkle EdDSA 签名。公钥在 `Resources/Info.plist`；私钥只存于发布机器登录钥匙串，不得提交到仓库、DMG 或日志。换机器前必须安全备份并迁移该密钥。
+- 更新包与更新清单使用 Sparkle EdDSA 签名。公钥在 `Resources/Info.plist`；私钥只存于发布机器登录钥匙串，不得提交到仓库、DMG 或日志。终端用户只接收公钥和签名，不访问发布私钥或钥匙串。换机器前必须安全备份并迁移该密钥。
 - 1.16.0 及更早版本没有更新器，1.18.1 及更早版本未桥接 R2 更新源，均需手动安装一次当前版本。之后每次发布须在隔离测试环境用实际旧版与新版 DMG 验证检查、下载、退出、替换、重启和配置保留；需要管理员权限或网络失败时不得误报更新成功。不得为验收操作本机正式 App。
 
 ## 8. 余额读取（平台登录态）
@@ -191,8 +171,8 @@ lipo -create .build/x86_64/release/OpenAIBar .build/arm64/release/OpenAIBar -out
 
 ## 9. 项目知识库
 
-- 拆分前的历史资料保留在 `/Users/xbguan/project/codex-knowledge-base/grocery`。先查 `sources/index.md`，只按需读取与 OpenAI 仪表盘有关的纪要和成果；不把该目录当作拆分后新资料的归属地。
-- 本项目知识库目录为 `/Users/xbguan/project/codex-knowledge-base/openai-dashboard`。目录建档后，先查 `sources/index.md` 定位来源，再按需读取长期文档和来源文件，不扫描整个知识库。
-- 同一对话涉及多个项目时，按内容分别归属。拆分后属于 OpenAI 仪表盘的新事实和成果归本项目知识库，不因对话最初属于 grocery 而继续记入 grocery；不批量搬迁已归档的历史资料。
-- 每日增量整理和新项目建档遵循 `/Users/xbguan/project/codex-knowledge-base/AGENTS.md`。若本项目目录尚未建立，按其中的新项目规则建档，不假定已有资料。知识库只整理昨日及更早已结束的对话；当天事实以当前对话和本仓库现状为准。
+- 本项目只读使用 `/Users/xbguan/project/codex-knowledge-base`。不得在任务中创建、修改、整理、提交或推送该知识库中的任何文件，也不得执行每日增量整理或新项目建档。
+- 需要查询历史资料时，先确认知识库目录存在，再从对应项目的 `sources/index.md` 定位来源，只读取当前任务所需文件，不扫描整个知识库。
+- 拆分前的历史资料保留在 `/Users/xbguan/project/codex-knowledge-base/grocery`；本项目资料位于 `/Users/xbguan/project/codex-knowledge-base/openai-dashboard`。两处均仅作历史事实参考，不进行归档、搬迁或补录。
+- 当天事实以当前对话和本仓库现状为准。需要长期保留的设计文档、规格说明和进度记录写入本仓库 `docs/`，不写入知识库。
 

@@ -50,7 +50,7 @@ final class DashboardAppDelegate: NSObject, NSApplicationDelegate {
     private var model: AppModel?
     private var statusItem: NSStatusItem?
     private var dashboardWindow: DashboardWindow?
-    private var iconSubscription: AnyCancellable?
+    private var statusSubscription: AnyCancellable?
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         // 让菜单栏图标尽量靠在右侧（系统默认会把新图标插到最左边）
@@ -67,8 +67,16 @@ final class DashboardAppDelegate: NSObject, NSApplicationDelegate {
         statusItem.button?.toolTip = "OpenAI 仪表盘"
         statusItem.button?.target = self
         statusItem.button?.action = #selector(showDashboard)
-        iconSubscription = model.$errorKind.sink { [weak self] errorKind in
-            self?.updateIcon(for: errorKind)
+        statusSubscription = Publishers.CombineLatest4(
+            model.$errorKind,
+            model.$liveCredit,
+            model.$lastKnownCredit,
+            model.$subscription
+        ).sink { [weak self] values in
+            self?.updateStatusItem(errorKind: values.0,
+                                   liveCredit: values.1,
+                                   lastKnownCredit: values.2,
+                                   subscription: values.3)
         }
 
         if demo {
@@ -86,6 +94,20 @@ final class DashboardAppDelegate: NSObject, NSApplicationDelegate {
         case .some:         statusItem?.button?.image = MenuBarIcon.alert()
         case .none:         statusItem?.button?.image = MenuBarIcon.dial()
         }
+    }
+
+    private func updateStatusItem(errorKind: ErrorKind?,
+                                  liveCredit: LiveCredit?,
+                                  lastKnownCredit: LiveCredit?,
+                                  subscription: SubscriptionSnapshot?) {
+        updateIcon(for: errorKind)
+        let title = MenuBarStatusText.make(
+            currentAPIRemaining: liveCredit?.available,
+            lastKnownAPIRemaining: lastKnownCredit?.available,
+            weeklyRemainingPercent: subscription?.remainingPercent
+        )
+        statusItem?.button?.title = title ?? ""
+        statusItem?.button?.imagePosition = title == nil ? .imageOnly : .imageLeading
     }
 
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
