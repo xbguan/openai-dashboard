@@ -8,7 +8,7 @@
 
 它服务的是 API 平台（platform.openai.com）的管理员视角，与 ChatGPT 订阅是两套体系，详见下文。
 
-*最新版下载：* https://pub-1c97397d49d14d7992728b27d6f9c5a3.r2.dev/releases/OpenAI-Dashboard-1.19.1.dmg[OpenAI 仪表盘 1.19.1（Intel / Apple 芯片通用）]
+*最新版下载：* https://pub-1c97397d49d14d7992728b27d6f9c5a3.r2.dev/releases/OpenAI-Dashboard-1.19.3.dmg[OpenAI 仪表盘 1.19.3（Intel / Apple 芯片通用）]
 
 == 安装与数据位置
 
