@@ -1,0 +1,59 @@
+= 1.19.3 无钥匙串网页登录态实施计划
+:sectnums:
+:toc: left
+
+== 目标
+
+将 API 余额与 ChatGPT 订阅从持久 `WKWebsiteDataStore` 迁移到内存 WebKit，并以本机 AES-256-GCM 文件保存必要 Cookie。1.19.3 从旧持久容器只读迁移 Cookie 后不再访问 WebCrypto 主密钥；首次安装、重启和后续版本更新均不出现运行时钥匙串请求。
+
+== 全局约束
+
+* 不读取、修改或删除正式 App 的配置、Cookie 或钥匙串条目。
+* 使用 `/private/tmp` 和 `--qa-application-support` 做隔离验收。
+* 版本固定为 `1.19.3`，构建号固定为 `86`。
+* 发布物必须为 `x86_64 + arm64`，最低 macOS 14.0。
+* `dist/` 只保留 `OpenAI 仪表盘-1.19.3.dmg`。
+* 未证明旧版 Cookie 可迁移、重启可恢复且钥匙串 ACL 不新增 1.19.3 CDHash，不得推送或发布。
+
+== 任务 1：加密会话归档
+
+* 新增 `Sources/OpenAIBar/WebSessionStore.swift`。
+* 新增 `Tests/WebSessionStoreTests.swift`，先验证失败，再实现：
+** 只接受 `openai.com` / `chatgpt.com` 及其子域 Cookie。
+** AES-256-GCM 密文不包含会话值，密文和随机密钥权限为 600，目录权限为 700。
+** Cookie 属性、重启读取、篡改拒绝、删除与迁移标记行为正确。
+
+== 任务 2：内存 WebKit 与旧容器迁移
+
+* 新增 `Sources/OpenAIBar/WebSessionController.swift`。
+* 新增 `Tests/WebSessionControllerTests.swift`，先验证失败，再实现：
+** `dataStore.isPersistent == false`。
+** 首次准备时从注入的旧持久容器读取 Cookie、加密保存并写迁移完成标记。
+** 后续准备不再构造旧持久容器。
+** Cookie 变化自动保存；新控制器实例可恢复；退出登录清空归档但保留迁移标记。
+
+== 任务 3：接入余额与订阅
+
+* 修改 `Config.swift`，为会话归档提供 Application Support 子目录。
+* 修改 `CreditBridge.swift` 与 `SubscriptionBridge.swift`：加载或登录前先 `prepare()`，所有 WebView 共用对应内存容器，登录成功后立即持久化。
+* 删除不再使用的 `WebSessionDataStores.swift` 与旧持久容器测试。
+* 更新退出登录，确保只清内存容器与加密归档，不重新导入旧 Cookie。
+
+== 任务 4：文档、清理与版本
+
+* 修改 `AGENTS.md`、`README.adoc`、`uninstall.sh`，准确说明运行时不访问钥匙串、Cookie 加密文件和卸载清理范围。
+* 重新生成 `docs/README.html`。
+* `Resources/Info.plist` 升至 `1.19.3 / 86`。
+
+== 任务 5：构建与隔离升级验收
+
+* 运行单元测试与 release 编译。
+* 构建并校验 1.19.3 通用 DMG、代码签名、最低系统版本和动态依赖。
+* 从实际 1.19.2 DMG 准备隔离副本与 QA 支持目录，使用测试 Cookie 验证迁移、重启、覆盖升级、退出登录和配置保留。
+* 启动测试副本前后读取 WebCrypto 钥匙串 ACL，确认没有新增 1.19.3 CDHash，也没有弹窗。
+
+== 任务 6：提交、发布与推送
+
+* 本地提交 1.19.3。
+* 使用 `cloudflare-r2-local` 安全发布版本化 DMG；匿名回读核对 SHA-256、Sparkle 签名、版本和长度后再覆盖 `appcast.xml`。
+* R2 验证通过后快进推送 GitHub `main`，核对远端提交与首页下载入口。

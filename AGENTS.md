@@ -97,10 +97,11 @@ lipo -create .build/x86_64/release/OpenAIBar .build/arm64/release/OpenAIBar -out
 ### 4.1 本地凭据与升级验收
 
 - Admin Key 只保存在用户 Application Support 目录中的版本化 AES-256-GCM 加密文件。每个用户首次保存时生成随机密钥，密钥文件和密文均限当前用户访问。禁止将个人 Key 或固定解密密钥放入源码、DMG、普通配置或日志。
-- API 余额与 ChatGPT 订阅使用持久 `WKWebsiteDataStore` 保存网页登录态。全新安装首次登录时，WebKit 可以请求一次 WebCrypto 主密钥的钥匙串授权；用户选择「始终允许」后，正常重启和覆盖升级不得再次询问，也不得丢失登录态。
-- 编译签名可以使用钥匙串。App 运行时保存、读取、更换和删除 Admin Key 一律使用本地文件，不访问旧 Admin Key 钥匙串条目。WebKit 自身管理的 WebCrypto 主密钥不属于 Admin Key。此要求适用于每位安装 DMG 的用户。
+- API 余额与 ChatGPT 订阅的运行时 WebView 必须使用 `WKWebsiteDataStore.nonPersistent()`。登录 Cookie 仅筛选 OpenAI/ChatGPT 域名后写入 Application Support 中的版本化 AES-256-GCM 加密文件；每次启动恢复到内存容器。运行时不得依赖 WebCrypto 主密钥或访问钥匙串。
+- 从 1.19.2 及更早版本升级时，只允许首次启动读取一次旧 WebKit 持久容器中的 Cookie 并写入加密文件，随后必须写入迁移标记。正常重启、覆盖升级以及退出登录后均不得再次打开旧持久容器；退出登录删除加密 Cookie，但保留迁移标记，避免旧 Cookie 被重新导入。
+- 编译签名可以使用钥匙串。App 运行时保存、读取、更换和删除 Admin Key 一律使用本地文件，不访问旧 Admin Key 钥匙串条目。此要求适用于每位安装 DMG 的用户。
 - 从钥匙串版本升级允许重新输入一次 Key。之后必须在原配置目录沿用密文、解密密钥和普通设置，存储格式变动必须兼容已有数据。凭据读取异常要提示读取失败。
-- 推送前须在隔离测试环境用实际 DMG 验证全新安装和覆盖升级，包括重启读取、修改设置、更换和清除 Key。首次 WebCrypto 授权后，覆盖升级不得再次出现钥匙串弹窗或丢失已保存的配置与网页登录态；未实测不得推送或发布。不得为验收操作本机正式 App。
+- 推送前须在隔离测试环境用实际 DMG 验证全新安装和覆盖升级，包括重启读取、修改设置、更换和清除 Key。覆盖升级和重复启动不得出现运行时钥匙串弹窗或丢失已保存的配置与网页登录态；测试前后旧 WebCrypto 钥匙串条目的 ACL 不得变化。未实测不得推送或发布。不得为验收操作本机正式 App。
 - 卸载使用 `./uninstall.sh` 清理配置目录及旧版遗留条目。
 
 ## 5. 目录与路径
@@ -124,7 +125,7 @@ lipo -create .build/x86_64/release/OpenAIBar .build/arm64/release/OpenAIBar -out
 ## 7. 签名与分发
 
 - **签名用本地自签名证书 `OpenAIBar Local Signing`，不用 ad-hoc**（v1.4.3 起）。
-  - 签名标识用于分发和校验，也让 WebKit WebCrypto 钥匙串的「始终允许」授权能跨重启与升级保持。运行时解密 Admin Key 不依赖证书、程序指纹或 App 版本。
+  - 签名标识用于分发和校验。运行时解密 Admin Key 与网页登录 Cookie 均不依赖证书、程序指纹、App 版本或钥匙串授权。
   - `build.sh` 找不到证书时必须停止打包，不得回退 ad-hoc。
   - 证书存于本机登录钥匙串，10 年有效（codeSigning EKU）。换机器或重装系统时须迁移或重建同一发布身份。
   - 证书签名必须前台、沙箱外运行 `make-dmg.sh`；codesign 需要访问发布机钥匙串。
@@ -160,9 +161,9 @@ lipo -create .build/x86_64/release/OpenAIBar .build/arm64/release/OpenAIBar -out
 
 **存储与隐私**
 
-- 登录态由 WebKit 持久容器管理；API 余额使用默认容器，ChatGPT 订阅使用固定 identifier 的独立容器。App 不读、不导出、不上传 Cookie，也不保存账号密码、验证码或 MFA
-- WebKit 可在首次登录时创建或读取 WebCrypto 主密钥；固定代码签名用于保证「始终允许」授权跨重启与升级有效
-- 设置里「退出登录」会调用 `removeData(ofTypes: allWebsiteDataTypes)` 清除对应的 WebKit 登录态；`uninstall.sh` 一并删除相关目录
+- 运行时使用互相独立的 WebKit 内存容器。App 只读取允许域名的 Cookie 并写入 AES-256-GCM 加密文件，不导出、不上传 Cookie，也不保存账号密码、验证码或 MFA
+- 1.19.2 及更早版本的持久 Cookie 仅首次迁移一次；迁移完成后不再构造旧持久容器，后续版本和重复启动不访问 WebCrypto 主密钥钥匙串条目
+- 设置里「退出登录」会清除内存容器和对应的加密 Cookie；`uninstall.sh` 一并删除加密文件和旧版 WebKit 遗留目录
 - 该功能默认关闭（`AppConfig.showCredit = false`），必须用户显式开启
 
 **已知会失效的情形**

@@ -598,7 +598,7 @@ body.book #toc,body.book #preamble,body.book h1.sect0,body.book .sect1>h2{page-b
 <p>左侧顶部刷新按钮更新全部已连接的数据源。API 用量和 ChatGPT 订阅各自在标题右侧显示本页最近一次成功更新的时间；左侧底部由「设置」和「退出」平分一行。订阅页保留滚动能力，但隐藏滚动条。</p>
 </li>
 <li>
-<p>在设置的「ChatGPT 订阅」组点「登录 ChatGPT」，在本软件的独立 WebKit 窗口使用同一 ChatGPT 账号登录。已有有效会话时会直接进入用量概览并完成连接，无需重复输入账号密码。登录态由 WebKit 的独立持久容器管理，不复用 API 余额的平台登录，也不依赖本机安装 Codex。全新安装首次登录时，macOS 可能询问一次 WebCrypto 主密钥的钥匙串授权；选择「始终允许」后，正常重启和覆盖升级会继续沿用登录态。软件先读取用量概览的套餐和 Codex 周额度，再进入分析页读取重置机会、Tokens 用量、用量历史记录、工具活动和消息分析。Tokens 支持昨天、今天、7 天、14 天、30 天；其余分析支持 7 天、30 天。面板高度不变，订阅右侧可独立滚动。网页数据可能延迟或缺失，未取得的项目会显示暂无数据，不使用模拟值。额度卡右上角显示脱敏邮箱，悬停可查看完整地址。账号套餐不代表 Pro 100/200 价格档位，订阅续费日也未由此数据源提供。「退出登录」只清除软件专属的 ChatGPT 登录。</p>
+<p>在设置的「ChatGPT 订阅」组点「登录 ChatGPT」，在本软件的独立 WebKit 窗口使用同一 ChatGPT 账号登录。已有有效会话时会直接进入用量概览并完成连接，无需重复输入账号密码。API 余额与 ChatGPT 订阅使用互相独立的 WebKit 内存容器；登录 Cookie 以 AES-256-GCM 加密文件跨重启恢复，不复用 API 余额的平台登录，也不依赖本机安装 Codex 或运行时钥匙串。软件先读取用量概览的套餐和 Codex 周额度，再进入分析页读取重置机会、Tokens 用量、用量历史记录、工具活动和消息分析。Tokens 支持昨天、今天、7 天、14 天、30 天；其余分析支持 7 天、30 天。面板高度不变，订阅右侧可独立滚动。网页数据可能延迟或缺失，未取得的项目会显示暂无数据，不使用模拟值。额度卡右上角显示脱敏邮箱，悬停可查看完整地址。账号套餐不代表 Pro 100/200 价格档位，订阅续费日也未由此数据源提供。「退出登录」只清除软件专属的 ChatGPT 登录。</p>
 </li>
 <li>
 <p>周重置和每条重置机会在日期后显示动态剩余时间；达到 1 天时显示天、小时，不足 1 天时显示小时、分钟，值为 0 的单位省略。不足 1 天的时间以强调色显示。</p>
@@ -737,7 +737,7 @@ body.book #toc,body.book #preamble,body.book h1.sect0,body.book .sect1>h2{page-b
 <div class="ulist">
 <ul>
 <li>
-<p><strong>实时余额（推荐，需你登录一次）</strong>：设置的「API 用量」组里打开「显示实时余额」，App 用一个隐藏的 WKWebView 打开平台账单页，页面自己会请求 <code>credit_grants</code>，我们在 <code>documentStart</code> 注入钩子把<strong>响应体</strong>截下来，解析 <code>total_available</code> 与逐笔 grant 明细；概览没有效期时再加载同一登录态下的 Credit grants 页面。取得明细后显示最近一笔尚未用完额度的到期倒计时与时间，否则显示「效期未取得」。登录态存在 App 自己的 WebKit 持久容器中；App 不保存密码、不读取或导出 Cookie、不外发。全新安装首次登录时，macOS 可能询问一次 WebCrypto 钥匙串授权。</p>
+<p><strong>实时余额（推荐，需你登录一次）</strong>：设置的「API 用量」组里打开「显示实时余额」，App 用一个隐藏的 WKWebView 打开平台账单页，页面自己会请求 <code>credit_grants</code>，我们在 <code>documentStart</code> 注入钩子把<strong>响应体</strong>截下来，解析 <code>total_available</code> 与逐笔 grant 明细；概览没有效期时再加载同一登录态下的 Credit grants 页面。取得明细后显示最近一笔尚未用完额度的到期倒计时与时间，否则显示「效期未取得」。运行时 WebKit 使用内存容器，允许域名的 Cookie 以 AES-256-GCM 加密文件跨重启恢复；App 不保存密码、不导出或外发 Cookie，也不访问运行时钥匙串。</p>
 </li>
 <li>
 <p><strong>估算兜底</strong>：未开启实时余额、或实时读取失败时，退回 <code>subscription</code>（额度上限）− <code>usage</code>（已用）的推算值，界面标注「估算」。</p>
@@ -926,13 +926,13 @@ body.book #toc,body.book #preamble,body.book h1.sect0,body.book .sect1>h2{page-b
 <h2 id="_安全说明">11. 安全说明</h2>
 <div class="sectionbody">
 <div class="paragraph">
-<p>1.7.0 起，首次在设置中填写一次 Admin Key，此后覆盖安装会继续使用原来的凭据和外观等设置。Admin Key 不写入钥匙串；它只使用下面的本地加密文件。WebKit 在全新安装首次登录 OpenAI 平台或 ChatGPT 时，可能单独请求一次 WebCrypto 主密钥的钥匙串授权；选择「始终允许」后，正常重启和覆盖升级无需重复授权或登录。</p>
+<p>1.7.0 起，首次在设置中填写一次 Admin Key，此后覆盖安装会继续使用原来的凭据和外观等设置。Admin Key 不写入钥匙串；它只使用下面的本地加密文件。1.19.3 起，网页登录使用 WebKit 内存容器和本地 AES-256-GCM 加密 Cookie，不依赖运行时钥匙串。由 1.19.2 及更早版本升级时会尝试一次性迁移原登录 Cookie；迁移标记写入后，后续重启和覆盖升级不会再打开旧持久容器。</p>
 </div>
 <div class="paragraph">
 <p>凭据位于 <code>~/Library/Application Support/OpenAIApiDashboard/Credentials/</code>。App 以 AES-256-GCM 加密 Key，将带格式版本的密文写入 <code>admin.enc</code>；首次保存生成的随机密钥存入 <code>local.key</code>。目录权限为 700，两个文件为 600。取得这两个文件的同用户程序可能解密，请勿分享该目录。普通设置存于同级的 <code>config.json</code>。</p>
 </div>
 <div class="paragraph">
-<p>API 余额使用 App 的默认 WebKit 持久容器，ChatGPT 订阅使用固定 identifier 的独立持久容器。App 不读取、导出或上传登录 Cookie；主动退出登录、用户清除网站数据或服务端会话过期后才需要重新登录。</p>
+<p>API 余额与 ChatGPT 订阅各自使用独立的 WebKit 内存容器和加密 Cookie 归档。归档位于 <code>~/Library/Application Support/OpenAIApiDashboard/WebSessions/</code>，目录权限为 700，密钥、密文和迁移标记为 600。App 只保留 OpenAI/ChatGPT 允许域名的 Cookie，不导出或上传；主动退出登录或服务端会话过期后才需要重新登录。</p>
 </div>
 </div>
 </div>
@@ -989,7 +989,7 @@ rm -rf ~/Library/"Application Support"/OpenAIApiDashboard</code></pre>
 </div>
 <div id="footer">
 <div id="footer-text">
-Last updated 2026-12-05 01:22:18 +0800
+Last updated 2026-12-05 10:34:13 +0800
 </div>
 </div>
 </body>

@@ -72,15 +72,14 @@ install_name_tool -change \
   "${BUNDLE_DIR}/Contents/MacOS/${EXEC_NAME}"
 printf 'APPL????' > "${BUNDLE_DIR}/Contents/PkgInfo"
 
-echo "==> 稳定证书签名（本地自签名，避免 ad-hoc 每次签名身份变化导致钥匙串反复弹窗）"
-# WebKit 会把 WebCrypto 主密钥保存在登录钥匙串中。「始终允许」按代码签名身份授权，
-# 因此发布包必须使用固定签名身份，不能使用每次构建都会变化的 ad-hoc 签名。
+echo "==> 稳定证书签名（本地自签名）"
+# 发布包保持固定签名身份，便于系统校验和版本间保持一致；运行时网页登录态不使用钥匙串。
 SIGN_ID="OpenAIBar Local Signing"
 if security find-identity -v -p codesigning 2>/dev/null | grep -q "$SIGN_ID"; then
   xattr -cr "$BUNDLE_DIR" 2>/dev/null || true
   codesign --force --deep --sign "$SIGN_ID" "$BUNDLE_DIR" 2>&1 | sed 's/^/    /'
 else
-  echo "错误：未找到签名证书「$SIGN_ID」；为保证钥匙串授权只需确认一次，停止打包。" >&2
+  echo "错误：未找到签名证书「$SIGN_ID」；停止打包。" >&2
   exit 1
 fi
 
