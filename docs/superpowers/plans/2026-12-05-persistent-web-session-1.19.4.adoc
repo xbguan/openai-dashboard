@@ -1,0 +1,428 @@
+= 1.19.4 持久网页登录态实施计划
+:toc: left
+:toclevels: 3
+:sectnums:
+
+> *执行要求：* 实施时使用 `executing-plans` 逐任务执行；每项行为变更遵循测试先行，完成后使用 `verification-before-completion` 做发布门禁验证。
+
+== 目标
+
+将产品代码恢复到提交 `4cb6bda`（1.18.2）的持久 WebKit 基线，只重新加入菜单栏 `$API余额 / 订阅周剩余%` 和 API 标题后的 `Admin API · 组织级数据`，产出本地 1.19.4 / build 87 通用 DMG。
+
+== 架构
+
+API 余额使用 `WKWebsiteDataStore.default()`；ChatGPT 订阅使用 UUID `B27C8B49-EC7A-4E5F-A5D8-2AC31F02773B` 的独立持久容器。WebKit 原生保存 Cookie、LocalStorage、IndexedDB 与 WebCrypto 数据。1.19.3 的自管加密会话代码全部移除，不参与运行时。
+
+== 技术栈
+
+Swift 5.9、SwiftUI、AppKit、WebKit、CryptoKit、Sparkle 2.10.1、zsh、`swiftc` 独立测试程序、Cloudflare R2。
+
+== 全局约束
+
+* 源代码基线固定为提交 `4cb6bda`，除两项明确功能和强制 QA/发布校验外，不保留 1.19.1 至 1.19.3 的产品变化。
+* 版本固定为 1.19.4，`CFBundleVersion` 固定为 87。
+* 不操作 `/Applications/OpenAI 仪表盘.app`；所有升级和重启测试只在 `/private/tmp/` 进行。
+* 正式 DMG 必须包含 `x86_64` 与 `arm64`，两架构 `minos` 均为 14.0。
+* `dist/` 最终只保留 `OpenAI 仪表盘-1.19.4.dmg`。
+* 用户已明确要求本次验证通过后直接推送并发布；必须先通过全部本地与隔离验收，再上传 R2、覆盖 `appcast.xml` 并推送 GitHub `main`。
+
+== 文件结构
+
+* 恢复 1.18.2：`AppModel.swift`、`Config.swift`、`CreditBridge.swift`、`SubscriptionBridge.swift`、`Views.swift`、`OpenAIBarApp.swift`。
+* 删除 1.19.3 会话自管代码：`WebSessionController.swift`、`WebSessionStore.swift` 及其测试。
+* 菜单栏功能：`MenuBarStatusText.swift`、`OpenAIBarApp.swift`、`MenuBarStatusTextTests.swift`。
+* 持久会话测试：`PersistentWebSessionTests.swift`。
+* QA 支持：沿用 1.18.2 `ConfigStore` 已有的 `--qa-application-support` 参数，不保留 1.19.3 `WebSessions` 路径。
+* 版本与文档：`Resources/Info.plist`、`AGENTS.md`、`README.adoc`、`docs/README.html`、`build.sh`、`uninstall.sh`。
+
+== 任务 1：恢复 1.18.2 产品代码与持久 WebKit
+
+*涉及文件：*
+
+* 恢复：`Sources/OpenAIBar/AppModel.swift`
+* 恢复：`Sources/OpenAIBar/Config.swift`
+* 恢复：`Sources/OpenAIBar/CreditBridge.swift`
+* 恢复：`Sources/OpenAIBar/SubscriptionBridge.swift`
+* 恢复：`Sources/OpenAIBar/OpenAIBarApp.swift`
+* 恢复后再修改：`Sources/OpenAIBar/Views.swift`
+* 删除：`Sources/OpenAIBar/WebSessionController.swift`
+* 删除：`Sources/OpenAIBar/WebSessionStore.swift`
+* 删除：`Sources/OpenAIBar/QAApplicationSupport.swift`
+* 删除：`Tests/WebSessionControllerTests.swift`
+* 删除：`Tests/WebSessionStoreTests.swift`
+* 删除：`Tests/QAApplicationSupportTests.swift`
+* 新增：`Tests/PersistentWebSessionTests.swift`
+
+*接口：*
+
+* API 余额：`WKWebsiteDataStore.default()`。
+* 订阅：`WKWebsiteDataStore(forIdentifier: UUID(uuidString: "B27C8B49-EC7A-4E5F-A5D8-2AC31F02773B")!)`。
+* QA 配置：`--qa-application-support <private-tmp-directory>`。
+
+* [ ] *步骤 1：保存回退前差异清单*
+
+[source,bash]
+----
+git diff --name-status 4cb6bda -- Sources/OpenAIBar Tests build.sh uninstall.sh
+----
+
+预期：差异只来自 1.19.0 至 1.19.3 已知提交；工作区无用户未提交改动。
+
+* [ ] *步骤 2：恢复 1.18.2 产品文件*
+
+[source,bash]
+----
+git restore --source=4cb6bda -- \
+  Sources/OpenAIBar/AppModel.swift \
+  Sources/OpenAIBar/Config.swift \
+  Sources/OpenAIBar/CreditBridge.swift \
+  Sources/OpenAIBar/SubscriptionBridge.swift \
+  Sources/OpenAIBar/OpenAIBarApp.swift \
+  Sources/OpenAIBar/Views.swift \
+  build.sh uninstall.sh Tests/test-credential-upgrade.sh
+----
+
+删除 1.18.2 不存在的自管会话和增强 QA 文件；删除操作只针对上方明确列出的文件。
+
+* [ ] *步骤 3：先恢复跨进程持久测试*
+
+`Tests/PersistentWebSessionTests.swift` 使用测试专用 UUID `6A799D93-4262-4A91-AE9E-8AD19DDCF054`，支持 `seed`、`verify`、`cleanup` 三个参数：
+
+[source,swift]
+----
+precondition(WKWebsiteDataStore.default().isPersistent)
+let store = WKWebsiteDataStore(forIdentifier: testIdentifier)
+precondition(store.isPersistent)
+
+switch CommandLine.arguments[1] {
+case "seed":
+    await store.httpCookieStore.setCookie(try makeCookie())
+case "verify":
+    let restored = await store.httpCookieStore.allCookies()
+    precondition(restored.contains {
+        $0.name == "restart-test" && $0.value == "survives-process-restart"
+    })
+case "cleanup":
+    try await WKWebsiteDataStore.remove(forIdentifier: testIdentifier)
+default:
+    fatalError("Expected seed, verify, or cleanup")
+}
+----
+
+* [ ] *步骤 4：运行两个独立进程验证持久性*
+
+[source,bash]
+----
+swiftc -parse-as-library -module-cache-path /private/tmp/openai-dashboard-module-cache \
+  Tests/PersistentWebSessionTests.swift -framework AppKit -framework WebKit \
+  -o /private/tmp/PersistentWebSessionTests
+/private/tmp/PersistentWebSessionTests seed
+/private/tmp/PersistentWebSessionTests verify
+/private/tmp/PersistentWebSessionTests cleanup
+----
+
+预期：三步均输出 `PASS`；`verify` 必须是新进程。
+
+* [ ] *步骤 5：验证产品接线与 1.18.2 一致*
+
+[source,bash]
+----
+rg -n 'websiteDataStore = \.default\(\)|WKWebsiteDataStore\.default\(\)' Sources/OpenAIBar/CreditBridge.swift
+rg -n 'B27C8B49-EC7A-4E5F-A5D8-2AC31F02773B|WKWebsiteDataStore\(forIdentifier:' Sources/OpenAIBar/SubscriptionBridge.swift
+rg -n 'WebSessionController|WebSessionStore|nonPersistent' Sources/OpenAIBar Tests && exit 1 || true
+----
+
+预期：API 登录窗口与后台 WebView 都使用默认持久容器；订阅共享固定 UUID 容器；不存在 1.19.3 自管会话代码。
+
+* [ ] *步骤 6：提交基线回退*
+
+[source,bash]
+----
+git add Sources/OpenAIBar Tests build.sh uninstall.sh
+git commit -m "fix: restore 1.18.2 persistent web sessions"
+----
+
+== 任务 2：重新开发菜单栏金额与周额度
+
+*涉及文件：*
+
+* 新增：`Sources/OpenAIBar/MenuBarStatusText.swift`
+* 修改：`Sources/OpenAIBar/OpenAIBarApp.swift`
+* 新增：`Tests/MenuBarStatusTextTests.swift`
+
+*接口：*
+
+[source,swift]
+----
+enum MenuBarStatusText {
+    static func make(currentAPIRemaining: Double?,
+                     lastKnownAPIRemaining: Double?,
+                     weeklyRemainingPercent: Int?) -> String?
+    static func make(apiRemaining: Double?, weeklyRemainingPercent: Int?) -> String?
+}
+----
+
+* [ ] *步骤 1：写失败测试*
+
+测试必须用手工给定的期望值覆盖：
+
+[source,swift]
+----
+precondition(MenuBarStatusText.make(apiRemaining: 34.38,
+                                    weeklyRemainingPercent: 32) == "$34.38 / 32%")
+precondition(MenuBarStatusText.make(apiRemaining: 7,
+                                    weeklyRemainingPercent: nil) == "$7.00")
+precondition(MenuBarStatusText.make(apiRemaining: nil,
+                                    weeklyRemainingPercent: 0) == "0%")
+precondition(MenuBarStatusText.make(apiRemaining: nil,
+                                    weeklyRemainingPercent: nil) == nil)
+precondition(MenuBarStatusText.make(apiRemaining: -1,
+                                    weeklyRemainingPercent: 101) == nil)
+precondition(MenuBarStatusText.make(currentAPIRemaining: nil,
+                                    lastKnownAPIRemaining: 12.51,
+                                    weeklyRemainingPercent: 32) == "$12.51 / 32%")
+----
+
+* [ ] *步骤 2：验证测试因缺少实现而失败*
+
+[source,bash]
+----
+swiftc -parse-as-library Sources/OpenAIBar/MenuBarStatusText.swift \
+  Tests/MenuBarStatusTextTests.swift -o /private/tmp/MenuBarStatusTextTests
+----
+
+预期：`MenuBarStatusText.swift` 不存在或符号缺失导致编译失败。
+
+* [ ] *步骤 3：实现最小格式化逻辑*
+
+使用 POSIX locale 输出两位美元金额；周额度只接受 `0...100`；两项之间固定为 ` / `。
+
+* [ ] *步骤 4：接入状态栏*
+
+`DashboardAppDelegate` 使用 `Publishers.CombineLatest4` 监听：
+
+* `model.$errorKind`
+* `model.$liveCredit`
+* `model.$lastKnownCredit`
+* `model.$subscription`
+
+更新图标后设置：
+
+[source,swift]
+----
+statusItem?.button?.title = title ?? ""
+statusItem?.button?.imagePosition = title == nil ? .imageOnly : .imageLeading
+----
+
+* [ ] *步骤 5：运行测试*
+
+[source,bash]
+----
+swiftc -parse-as-library -module-cache-path /private/tmp/openai-dashboard-module-cache \
+  Sources/OpenAIBar/MenuBarStatusText.swift Tests/MenuBarStatusTextTests.swift \
+  -o /private/tmp/MenuBarStatusTextTests
+/private/tmp/MenuBarStatusTextTests
+----
+
+预期：输出 `PASS MenuBarStatusTextTests`。
+
+* [ ] *步骤 6：提交菜单栏功能*
+
+[source,bash]
+----
+git add Sources/OpenAIBar/MenuBarStatusText.swift Sources/OpenAIBar/OpenAIBarApp.swift Tests/MenuBarStatusTextTests.swift
+git commit -m "feat: show balance and weekly quota in menu bar"
+----
+
+== 任务 3：重新开发 API 标题后二级小标题
+
+*涉及文件：*
+
+* 修改：`Sources/OpenAIBar/Views.swift`
+
+* [ ] *步骤 1：确认 1.18.2 初始布局*
+
+基线为标题和副标题上下排列的 `VStack`。先运行 `--demo-credit` 生成浅色、深色基线截图，证明修改前布局不是目标布局。
+
+* [ ] *步骤 2：实施最小布局修改*
+
+将 API 页头改为同一 `HStack(alignment: .firstTextBaseline, spacing: 11)`：
+
+[source,swift]
+----
+Text(page.rawValue)
+    .font(.system(size: 17, weight: .semibold, design: .rounded))
+if page == .usage {
+    Text(subtitle)
+        .font(.system(size: 11.5))
+        .foregroundStyle(TextTone.secondary(scheme))
+}
+----
+
+订阅页的套餐徽标和更新时间继续使用原有布局；设置页不显示二级标题。
+
+* [ ] *步骤 3：截图验收*
+
+使用隔离测试副本分别生成浅色与深色截图，核对：
+
+* `API 用量` 与 `Admin API · 组织级数据` 在同一基线。
+* 主标题仍为 17pt semibold rounded，副标题仍为 11.5pt secondary。
+* 刷新时间保持右对齐，窗口尺寸与卡片位置不变化。
+
+* [ ] *步骤 4：提交标题布局*
+
+[source,bash]
+----
+git add Sources/OpenAIBar/Views.swift
+git commit -m "ui: place API subtitle beside page title"
+----
+
+== 任务 4：版本、文档与卸载语义
+
+*涉及文件：*
+
+* 修改：`Resources/Info.plist`
+* 修改：`AGENTS.md`
+* 修改：`README.adoc`
+* 生成：`docs/README.html`
+* 修改：`build.sh`
+* 修改：`uninstall.sh`
+
+* [ ] *步骤 1：升版*
+
+[source,xml]
+----
+<key>CFBundleShortVersionString</key>
+<string>1.19.4</string>
+<key>CFBundleVersion</key>
+<string>87</string>
+----
+
+* [ ] *步骤 2：恢复持久 WebKit 文案*
+
+文档必须明确：
+
+* API 与订阅使用两个独立持久 WebKit 容器。
+* WebKit 原生保存完整网站数据，App 不导出 Cookie。
+* 新版本首次启动可能请求一次 WebCrypto 钥匙串授权；选择“始终允许”后，同一版本重复启动不再询问。
+* 本地自签名没有 Team ID，下一次版本升级仍可能再次请求一次授权。
+* `WebSessions` 是 1.19.3 遗留目录，运行时不再读取，完整卸载会随配置目录清理。
+
+* [ ] *步骤 3：保持签名与严格校验*
+
+`build.sh` 恢复 1.18.2 对固定证书和钥匙串授权的说明，同时保留当前更严格的：
+
+[source,bash]
+----
+codesign --verify --deep --strict --verbose=2 "$BUNDLE_DIR"
+----
+
+* [ ] *步骤 4：渲染并检查 README*
+
+[source,bash]
+----
+asciidoctor README.adoc -o docs/README.html -a imagesdir=.
+rg -n '1\.19\.3|内存容器|不依赖运行时钥匙串' AGENTS.md README.adoc Sources/OpenAIBar/Views.swift build.sh
+git diff --check
+----
+
+预期：只允许在升级历史或遗留清理说明中提到 1.19.3；不再把当前运行方式描述成内存容器。
+
+* [ ] *步骤 5：提交版本与文档*
+
+[source,bash]
+----
+git add Resources/Info.plist AGENTS.md README.adoc docs/README.html build.sh uninstall.sh
+git commit -m "release: prepare OpenAI Dashboard 1.19.4"
+----
+
+== 任务 5：完整验证与本地 DMG
+
+*涉及产物：*
+
+* `.build/bundle/OpenAI 仪表盘.app`
+* `dist/OpenAI 仪表盘-1.19.4.dmg`
+* `.build/release/OpenAI-Dashboard-1.19.4.dmg`
+* `.build/release/appcast.xml`
+
+* [ ] *步骤 1：运行自动测试*
+
+[source,bash]
+----
+swift build --disable-sandbox
+zsh Tests/test-credential-upgrade.sh
+/private/tmp/PersistentWebSessionTests seed
+/private/tmp/PersistentWebSessionTests verify
+/private/tmp/PersistentWebSessionTests cleanup
+/private/tmp/MenuBarStatusTextTests
+----
+
+再运行 `CreditExpiryTests`、`SubscriptionBridgeTests`、`SubscriptionTests`、`DockSettingTests`、`QAApplicationSupportTests` 中仍存在且适用于 1.18.2 基线的测试。
+
+* [ ] *步骤 2：构建新 DMG*
+
+[source,bash]
+----
+./make-dmg.sh --rebuild
+----
+
+预期：只生成 `dist/OpenAI 仪表盘-1.19.4.dmg`。
+
+* [ ] *步骤 3：发布门禁校验*
+
+[source,bash]
+----
+hdiutil verify 'dist/OpenAI 仪表盘-1.19.4.dmg'
+codesign --verify --deep --strict --verbose=2 '.build/bundle/OpenAI 仪表盘.app'
+lipo -archs '.build/bundle/OpenAI 仪表盘.app/Contents/MacOS/OpenAIBar'
+vtool -show-build -arch x86_64 '.build/bundle/OpenAI 仪表盘.app/Contents/MacOS/OpenAIBar'
+vtool -show-build -arch arm64 '.build/bundle/OpenAI 仪表盘.app/Contents/MacOS/OpenAIBar'
+shasum -a 256 'dist/OpenAI 仪表盘-1.19.4.dmg' '.build/release/OpenAI-Dashboard-1.19.4.dmg'
+----
+
+预期：DMG 有效、签名有效、架构为 `x86_64 arm64`、两架构 `minos 14.0`、中英文名 DMG 哈希一致。
+
+* [ ] *步骤 4：隔离升级和重启验收*
+
+* 从真实 1.19.3 与 1.19.4 DMG 提取 `/private/tmp/` 测试副本。
+* 用 `--qa-application-support` 验证配置、外观、刷新频率和加密 Admin Key 保留。
+* 用测试专用持久容器完成 `seed → 退出进程 → verify → cleanup → verify empty`。
+* 记录钥匙串行为；若系统要求授权，只在隔离测试身份下确认，不操作正式 App。
+
+* [ ] *步骤 5：最终状态*
+
+[source,bash]
+----
+git status --short
+find dist -maxdepth 1 -type f -name '*.dmg' -print
+----
+
+预期：工作区干净；`dist/` 只有 1.19.4 DMG。
+
+== 任务 6：发布 R2 并推送 GitHub
+
+* [ ] *步骤 1：使用 `cloudflare-r2-local` Sparkle 安全发布工具上传版本化 DMG*
+
+目标对象为 `releases/OpenAI-Dashboard-1.19.4.dmg`；上传后核对远端 SHA-256、Sparkle EdDSA 签名和匿名下载。
+
+* [ ] *步骤 2：最后覆盖更新清单*
+
+只有版本化 DMG 验证全部通过后，才将签名的 `.build/release/appcast.xml` 覆盖 R2 根目录 `appcast.xml`。
+
+* [ ] *步骤 3：推送 GitHub `main`*
+
+[source,bash]
+----
+git push origin main
+----
+
+* [ ] *步骤 4：发布后验证*
+
+核对公开 `appcast.xml` 指向 1.19.4、版本化 DMG 可匿名下载、远端 SHA-256 与本地一致，并验证 GitHub 项目首页最新版下载入口仍指向 R2 当前 DMG。
+
+== 执行交接
+
+计划完成后可选择：
+
+. *内联执行（已授权）*：当前会话按任务顺序执行，每个任务完成后自检并提交，全部门禁通过后直接发布。
+. *子代理分任务执行*：需要用户明确授权后才启用，并在每个任务间由主代理验收。
