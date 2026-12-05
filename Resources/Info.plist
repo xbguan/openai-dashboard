@@ -19,9 +19,9 @@
     <key>CFBundlePackageType</key>
     <string>APPL</string>
     <key>CFBundleShortVersionString</key>
-    <string>1.19.5</string>
+    <string>1.19.6</string>
     <key>CFBundleVersion</key>
-    <string>88</string>
+    <string>89</string>
     <key>SUFeedURL</key>
     <string>https://pub-1c97397d49d14d7992728b27d6f9c5a3.r2.dev/appcast.xml</string>
     <key>SUPublicEDKey</key>

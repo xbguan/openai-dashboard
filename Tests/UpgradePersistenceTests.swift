@@ -47,17 +47,66 @@ enum UpgradePersistenceTests {
                   config.hasConnectedSubscription else {
                 throw UpgradeTestFailure(description: "Configuration or credential changed during upgrade")
             }
-            for url in [configStore.fileURL,
-                        configStore.credentials.directory.appendingPathComponent("admin.enc"),
-                        configStore.credentials.directory.appendingPathComponent("local.key")] {
-                let attributes = try FileManager.default.attributesOfItem(atPath: url.path)
-                guard (attributes[.posixPermissions] as? Int) == 0o600 else {
-                    throw UpgradeTestFailure(description: "Unexpected permissions for \(url.lastPathComponent)")
-                }
+            try verifyPermissions(configStore, includeEncryptedCredential: true)
+        case "replace":
+            var config = configStore.load()
+            config.appearanceMode = .light
+            config.showInDock = false
+            config.refreshMinutes = 15
+            guard configStore.credentials.save("dummy-replacement-key"),
+                  configStore.save(config) else {
+                throw UpgradeTestFailure(description: "Failed to replace upgrade fixture")
             }
+        case "verify-replacement":
+            let config = configStore.load()
+            guard config.adminKey == "dummy-replacement-key",
+                  !config.credentialReadFailed,
+                  config.appearanceMode == .light,
+                  !config.showInDock,
+                  config.refreshMinutes == 15 else {
+                throw UpgradeTestFailure(description: "Replacement credential or settings did not survive restart")
+            }
+            try verifyPermissions(configStore, includeEncryptedCredential: true)
+        case "clear":
+            var config = configStore.load()
+            guard configStore.credentials.delete() else {
+                throw UpgradeTestFailure(description: "Failed to clear upgrade fixture credential")
+            }
+            config.adminKey = ""
+            guard configStore.save(config) else {
+                throw UpgradeTestFailure(description: "Failed to save cleared upgrade fixture")
+            }
+        case "verify-cleared":
+            let config = configStore.load()
+            let encryptedCredential = configStore.credentials.directory
+                .appendingPathComponent("admin.enc")
+            guard config.adminKey.isEmpty,
+                  !config.credentialReadFailed,
+                  config.appearanceMode == .light,
+                  !config.showInDock,
+                  config.refreshMinutes == 15,
+                  !FileManager.default.fileExists(atPath: encryptedCredential.path) else {
+                throw UpgradeTestFailure(description: "Cleared credential or settings changed after restart")
+            }
+            try verifyPermissions(configStore, includeEncryptedCredential: false)
         default:
-            throw UpgradeTestFailure(description: "Expected seed or verify")
+            throw UpgradeTestFailure(description: "Unknown upgrade test phase")
         }
         print("PASS UpgradePersistenceTests \(CommandLine.arguments.last!)")
+    }
+
+    private static func verifyPermissions(_ configStore: ConfigStore,
+                                          includeEncryptedCredential: Bool) throws {
+        var urls = [configStore.fileURL,
+                    configStore.credentials.directory.appendingPathComponent("local.key")]
+        if includeEncryptedCredential {
+            urls.append(configStore.credentials.directory.appendingPathComponent("admin.enc"))
+        }
+        for url in urls {
+            let attributes = try FileManager.default.attributesOfItem(atPath: url.path)
+            guard (attributes[.posixPermissions] as? Int) == 0o600 else {
+                throw UpgradeTestFailure(description: "Unexpected permissions for \(url.lastPathComponent)")
+            }
+        }
     }
 }

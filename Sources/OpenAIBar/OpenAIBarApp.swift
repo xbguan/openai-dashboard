@@ -51,6 +51,7 @@ final class DashboardAppDelegate: NSObject, NSApplicationDelegate {
     private var statusItem: NSStatusItem?
     private var dashboardWindow: DashboardWindow?
     private var statusSubscription: AnyCancellable?
+    private var screenParametersSubscription: AnyCancellable?
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         // 让菜单栏图标尽量靠在右侧（系统默认会把新图标插到最左边）
@@ -78,6 +79,15 @@ final class DashboardAppDelegate: NSObject, NSApplicationDelegate {
                                    lastKnownCredit: values.2,
                                    subscription: values.3)
         }
+        screenParametersSubscription = NotificationCenter.default.publisher(
+            for: NSApplication.didChangeScreenParametersNotification
+        ).sink { [weak self, weak model] _ in
+            guard let self, let model else { return }
+            self.updateStatusItem(errorKind: model.errorKind,
+                                  liveCredit: model.liveCredit,
+                                  lastKnownCredit: model.lastKnownCredit,
+                                  subscription: model.subscription)
+        }
 
         if demo {
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) {
@@ -88,11 +98,11 @@ final class DashboardAppDelegate: NSObject, NSApplicationDelegate {
         }
     }
 
-    private func updateIcon(for errorKind: ErrorKind?) {
+    private func menuBarIcon(for errorKind: ErrorKind?) -> NSImage {
         switch errorKind {
-        case .some(.noKey): statusItem?.button?.image = MenuBarIcon.idle()
-        case .some:         statusItem?.button?.image = MenuBarIcon.alert()
-        case .none:         statusItem?.button?.image = MenuBarIcon.dial()
+        case .some(.noKey): return MenuBarIcon.idle()
+        case .some:         return MenuBarIcon.alert()
+        case .none:         return MenuBarIcon.dial()
         }
     }
 
@@ -100,7 +110,6 @@ final class DashboardAppDelegate: NSObject, NSApplicationDelegate {
                                   liveCredit: LiveCredit?,
                                   lastKnownCredit: LiveCredit?,
                                   subscription: SubscriptionSnapshot?) {
-        updateIcon(for: errorKind)
         let status = MenuBarStatusText.make(
             currentAPIRemaining: liveCredit?.available,
             lastKnownAPIRemaining: lastKnownCredit?.available,
@@ -108,38 +117,17 @@ final class DashboardAppDelegate: NSObject, NSApplicationDelegate {
         )
         guard let button = statusItem?.button else { return }
 
+        MenuBarStatusButtonPresentation.apply(
+            to: button,
+            icon: menuBarIcon(for: errorKind),
+            status: status,
+            statusBarThickness: NSStatusBar.system.thickness
+        )
         if let status {
-            button.attributedTitle = makeStatusAttributedTitle(status)
-            button.imagePosition = .imageLeading
             button.setAccessibilityLabel("OpenAI 仪表盘，\(status.accessibilityLabel)")
         } else {
-            button.attributedTitle = NSAttributedString(string: "")
-            button.imagePosition = .imageOnly
             button.setAccessibilityLabel("OpenAI 仪表盘")
         }
-    }
-
-    private func makeStatusAttributedTitle(_ status: MenuBarStatusText) -> NSAttributedString {
-        let size: CGFloat = 8
-        let digitFont = NSFont.monospacedDigitSystemFont(ofSize: size, weight: .medium)
-        let descriptor = digitFont.fontDescriptor.withDesign(.rounded)
-        let font = descriptor.flatMap { NSFont(descriptor: $0, size: size) } ?? digitFont
-
-        let paragraph = NSMutableParagraphStyle()
-        paragraph.alignment = .left
-        if status.apiRemaining != nil && status.weeklyRemainingPercent != nil {
-            paragraph.minimumLineHeight = 8
-            paragraph.maximumLineHeight = 8
-        }
-
-        return NSAttributedString(
-            string: status.displayText,
-            attributes: [
-                .font: font,
-                .foregroundColor: NSColor.labelColor,
-                .paragraphStyle: paragraph
-            ]
-        )
     }
 
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {

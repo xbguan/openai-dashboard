@@ -97,7 +97,7 @@ enum MenuBarStatusImageRenderer {
     static let baseStatusBarThickness: CGFloat = 22
     static let baseContentHeight: CGFloat = 20
     static let baseGap: CGFloat = 3
-    static let doubleLineFontSize: CGFloat = 8.5
+    static let doubleLineFontSize: CGFloat = 8.45
     static let singleLineFontSize: CGFloat = 9
 }
 ----
@@ -187,7 +187,7 @@ Expected: 测试 PASS，构建 exit 0。
 [source,bash]
 ----
 mkdir -p /private/tmp/openai-dashboard-menubar-qa
-swiftc -O -module-cache-path /private/tmp/openai-dashboard-preview-cache \
+swiftc -parse-as-library -O -module-cache-path /private/tmp/openai-dashboard-preview-cache \
   Sources/OpenAIBar/Logo.swift \
   Sources/OpenAIBar/MenuBarStatusText.swift \
   Sources/OpenAIBar/MenuBarStatusImageRenderer.swift \
