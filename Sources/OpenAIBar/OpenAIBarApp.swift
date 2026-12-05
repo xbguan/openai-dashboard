@@ -101,13 +101,45 @@ final class DashboardAppDelegate: NSObject, NSApplicationDelegate {
                                   lastKnownCredit: LiveCredit?,
                                   subscription: SubscriptionSnapshot?) {
         updateIcon(for: errorKind)
-        let title = MenuBarStatusText.make(
+        let status = MenuBarStatusText.make(
             currentAPIRemaining: liveCredit?.available,
             lastKnownAPIRemaining: lastKnownCredit?.available,
             weeklyRemainingPercent: subscription?.remainingPercent
         )
-        statusItem?.button?.title = title ?? ""
-        statusItem?.button?.imagePosition = title == nil ? .imageOnly : .imageLeading
+        guard let button = statusItem?.button else { return }
+
+        if let status {
+            button.attributedTitle = makeStatusAttributedTitle(status)
+            button.imagePosition = .imageLeading
+            button.setAccessibilityLabel("OpenAI 仪表盘，\(status.accessibilityLabel)")
+        } else {
+            button.attributedTitle = NSAttributedString(string: "")
+            button.imagePosition = .imageOnly
+            button.setAccessibilityLabel("OpenAI 仪表盘")
+        }
+    }
+
+    private func makeStatusAttributedTitle(_ status: MenuBarStatusText) -> NSAttributedString {
+        let size: CGFloat = 8
+        let digitFont = NSFont.monospacedDigitSystemFont(ofSize: size, weight: .medium)
+        let descriptor = digitFont.fontDescriptor.withDesign(.rounded)
+        let font = descriptor.flatMap { NSFont(descriptor: $0, size: size) } ?? digitFont
+
+        let paragraph = NSMutableParagraphStyle()
+        paragraph.alignment = .left
+        if status.apiRemaining != nil && status.weeklyRemainingPercent != nil {
+            paragraph.minimumLineHeight = 8
+            paragraph.maximumLineHeight = 8
+        }
+
+        return NSAttributedString(
+            string: status.displayText,
+            attributes: [
+                .font: font,
+                .foregroundColor: NSColor.labelColor,
+                .paragraphStyle: paragraph
+            ]
+        )
     }
 
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {

@@ -2,8 +2,9 @@ import Foundation
 
 private struct Case {
     let name: String
-    let actual: String?
-    let expected: String?
+    let actual: MenuBarStatusText?
+    let expectedText: String?
+    let expectedAccessibilityLabel: String?
 }
 
 @main
@@ -12,29 +13,41 @@ struct MenuBarStatusTextTests {
         let cases = [
             Case(name: "shows both values",
                  actual: MenuBarStatusText.make(apiRemaining: 34.38, weeklyRemainingPercent: 32),
-                 expected: "$34.38 / 32%"),
+                 expectedText: "W 32%\n$34.38",
+                 expectedAccessibilityLabel: "Codex 本周剩余额度 32%，API 剩余金额 $34.38"),
             Case(name: "shows only API balance",
                  actual: MenuBarStatusText.make(apiRemaining: 7, weeklyRemainingPercent: nil),
-                 expected: "$7.00"),
+                 expectedText: "$7.00",
+                 expectedAccessibilityLabel: "API 剩余金额 $7.00"),
             Case(name: "shows only weekly quota",
                  actual: MenuBarStatusText.make(apiRemaining: nil, weeklyRemainingPercent: 0),
-                 expected: "0%"),
+                 expectedText: "W 0%",
+                 expectedAccessibilityLabel: "Codex 本周剩余额度 0%"),
             Case(name: "hides title without values",
                  actual: MenuBarStatusText.make(apiRemaining: nil, weeklyRemainingPercent: nil),
-                 expected: nil),
+                 expectedText: nil,
+                 expectedAccessibilityLabel: nil),
             Case(name: "rejects invalid values",
                  actual: MenuBarStatusText.make(apiRemaining: -1, weeklyRemainingPercent: 101),
-                 expected: nil),
+                 expectedText: nil,
+                 expectedAccessibilityLabel: nil),
             Case(name: "uses last known balance while current value is absent",
                  actual: MenuBarStatusText.make(currentAPIRemaining: nil,
                                                 lastKnownAPIRemaining: 12.51,
                                                 weeklyRemainingPercent: 32),
-                 expected: "$12.51 / 32%")
+                 expectedText: "W 32%\n$12.51",
+                 expectedAccessibilityLabel: "Codex 本周剩余额度 32%，API 剩余金额 $12.51")
         ]
 
-        for item in cases where item.actual != item.expected {
-            fputs("FAIL \(item.name): expected \(item.expected ?? "nil"), got \(item.actual ?? "nil")\n", stderr)
-            exit(1)
+        for item in cases {
+            if item.actual?.displayText != item.expectedText {
+                fputs("FAIL \(item.name) text: expected \(item.expectedText ?? "nil"), got \(item.actual?.displayText ?? "nil")\n", stderr)
+                exit(1)
+            }
+            if item.actual?.accessibilityLabel != item.expectedAccessibilityLabel {
+                fputs("FAIL \(item.name) accessibility: expected \(item.expectedAccessibilityLabel ?? "nil"), got \(item.actual?.accessibilityLabel ?? "nil")\n", stderr)
+                exit(1)
+            }
         }
         print("PASS MenuBarStatusTextTests")
     }

@@ -487,7 +487,7 @@ body.book #toc,body.book #preamble,body.book h1.sect0,body.book .sect1>h2{page-b
 <p>它服务的是 API 平台（platform.openai.com）的管理员视角，与 ChatGPT 订阅是两套体系，详见下文。</p>
 </div>
 <div class="paragraph">
-<p><strong>最新版下载：</strong> <a href="https://pub-1c97397d49d14d7992728b27d6f9c5a3.r2.dev/releases/OpenAI-Dashboard-1.19.4.dmg">OpenAI 仪表盘 1.19.4（Intel / Apple 芯片通用）</a></p>
+<p><strong>最新版下载：</strong> <a href="https://pub-1c97397d49d14d7992728b27d6f9c5a3.r2.dev/releases/OpenAI-Dashboard-1.19.5.dmg">OpenAI 仪表盘 1.19.5（Intel / Apple 芯片通用）</a></p>
 </div>
 </div>
 </div>
@@ -506,7 +506,7 @@ body.book #toc,body.book #preamble,body.book h1.sect0,body.book .sect1>h2{page-b
 <p>Bundle ID：<code>com.xbguan.openai-api-dashboard</code></p>
 </li>
 <li>
-<p>安装包：<code>dist/OpenAI 仪表盘-1.19.4.dmg</code>（Intel / Apple 芯片通用）</p>
+<p>安装包：<code>dist/OpenAI 仪表盘-1.19.5.dmg</code>（Intel / Apple 芯片通用）</p>
 </li>
 </ul>
 </div>
@@ -586,7 +586,7 @@ body.book #toc,body.book #preamble,body.book h1.sect0,body.book .sect1>h2{page-b
 <div class="ulist">
 <ul>
 <li>
-<p>系统菜单栏在仪表盘图标右侧显示 <code>API 剩余金额 / Codex 本周剩余额度</code>，例如 <code>$34.38 / 32%</code>。缺少一项时只显示另一项，两项都没有时只显示图标；刷新失败时保留本次运行中最近一次成功值。API 用量、ChatGPT 订阅与设置在同一个固定大小的面板右侧切换。</p>
+<p>系统菜单栏在仪表盘图标右侧上下显示 Codex 本周剩余额度与 API 剩余金额，例如上行 <code>W 32%</code>、下行 <code>$34.38</code>，两行左对齐并减少横向占用。缺少一项时单行垂直居中，两项都没有时只显示图标；刷新失败时保留本次运行中最近一次成功值。API 用量、ChatGPT 订阅与设置在同一个固定大小的面板右侧切换。</p>
 </li>
 <li>
 <p>启动应用会自动打开「API 用量」首页。点击菜单栏图标会在该屏幕中央打开主窗口；窗口左上角使用系统标准关闭和最小化按钮。默认在程序坞显示，点击程序坞图标可重新打开窗口；也可在设置的「通用」组关闭「在程序坞显示」，仅保留菜单栏图标。关闭窗口只隐藏窗口；点击左侧底部「退出」时会弹出确认框，确认后才退出。窗口打开时不会默认高亮刷新按钮，按 Tab 导航时仍显示焦点提示。</p>
@@ -652,7 +652,7 @@ body.book #toc,body.book #preamble,body.book h1.sect0,body.book .sect1>h2{page-b
 </tr>
 <tr>
 <td class="tableblock halign-left valign-top"><p class="tableblock">菜单栏状态</p></td>
-<td class="tableblock halign-left valign-top"><p class="tableblock">表盘（开口圆环 + 固定指针）右侧显示 API 剩余金额与 Codex 本周剩余额度，例如 <code>$34.38 / 32%</code>。指针是标志，不随数字转动</p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock">表盘（开口圆环 + 固定指针）右侧上下显示 Codex 本周剩余额度与 API 剩余金额，例如上行 <code>W 32%</code>、下行 <code>$34.38</code>，两行左对齐。指针是标志，不随数字转动</p></td>
 </tr>
 </tbody>
 </table>
@@ -770,7 +770,7 @@ body.book #toc,body.book #preamble,body.book h1.sect0,body.book .sect1>h2{page-b
 </div>
 </div>
 <div class="paragraph">
-<p><code>dist/OpenAI 仪表盘-1.19.4.dmg</code> 是标准拖拽式安装镜像：打开后把左边的 App 拖进右边的「应用程序」即可。</p>
+<p><code>dist/OpenAI 仪表盘-1.19.5.dmg</code> 是标准拖拽式安装镜像：打开后把左边的 App 拖进右边的「应用程序」即可。</p>
 </div>
 <div class="ulist">
 <ul>
@@ -932,7 +932,7 @@ body.book #toc,body.book #preamble,body.book h1.sect0,body.book .sect1>h2{page-b
 <p>凭据位于 <code>~/Library/Application Support/OpenAIApiDashboard/Credentials/</code>。App 以 AES-256-GCM 加密 Key，将带格式版本的密文写入 <code>admin.enc</code>；首次保存生成的随机密钥存入 <code>local.key</code>。目录权限为 700，两个文件为 600。取得这两个文件的同用户程序可能解密，请勿分享该目录。普通设置存于同级的 <code>config.json</code>。</p>
 </div>
 <div class="paragraph">
-<p>API 余额使用 WebKit 默认持久容器，ChatGPT 订阅使用固定 identifier 的独立持久容器。App 不读取、导出或上传 Cookie；主动退出登录或服务端会话过期后才需要重新登录。<code>~/Library/Application Support/OpenAIApiDashboard/WebSessions/</code> 仅是 1.19.3 的遗留目录，1.19.4 运行时不再读取，完整卸载时会随配置目录一并清理。</p>
+<p>API 余额使用 WebKit 默认持久容器，ChatGPT 订阅使用固定 identifier 的独立持久容器。App 不读取、导出或上传 Cookie；主动退出登录或服务端会话过期后才需要重新登录。<code>~/Library/Application Support/OpenAIApiDashboard/WebSessions/</code> 仅是 1.19.3 的遗留目录，1.19.4 及后续版本运行时不再读取，完整卸载时会随配置目录一并清理。</p>
 </div>
 </div>
 </div>
@@ -989,7 +989,7 @@ rm -rf ~/Library/"Application Support"/OpenAIApiDashboard</code></pre>
 </div>
 <div id="footer">
 <div id="footer-text">
-Last updated 2026-12-05 12:41:41 +0800
+Last updated 2026-12-05 22:31:01 +0800
 </div>
 </div>
 </body>
