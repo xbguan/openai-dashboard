@@ -1,0 +1,297 @@
+= OpenAI 仪表盘 1.19.6 菜单栏组合模板图实施计划
+:toc: left
+:toclevels: 3
+:sectnums:
+
+> *执行要求：* 当前会话内联执行。用户已授权开发、测试、R2 发布和 GitHub `main` 推送。所有产品行为先验证 RED，再写最小实现进入 GREEN。
+
+== 目标
+
+将菜单栏图标和双行指标运行时绘制成一张随菜单栏厚度缩放的系统模板图，修复真实 `NSStatusBarButton` 中的文字溢出、图文重叠和垂直重心错误。
+
+== 架构
+
+`MenuBarStatusText` 保持纯格式化职责。新增 `MenuBarStatusImageRenderer`，输入状态图标、指标和当前状态栏厚度，输出可测试的布局及单张矢量模板 `NSImage`。状态按钮只显示该图片；显示器参数变化时重新生成当前图片。
+
+== 技术栈
+
+Swift 6、AppKit、Combine、Swift Package Manager、Sparkle 2.10.1、Cloudflare R2 MCP。
+
+== 全局约束
+
+* `CFBundleShortVersionString = 1.19.6`，`CFBundleVersion = 89`。
+* 最低系统版本为 macOS 14.0；发布二进制必须包含 `x86_64` 与 `arm64`。
+* 22pt 状态栏对应 20pt 内容高度、3pt 图文画布间距；其它厚度按 `thickness / 22` 等比缩放。
+* 字体行高使用 `ascender - descender + leading`，禁止再强制压到 8pt。
+* 状态按钮只使用 `.imageOnly`，标题必须为空。
+* 每次只保留当前一张内存图片，不缓存历史数值，不写入磁盘。
+* 不安装、替换、启动或退出正式 App。
+* R2 安全发布验证成功后才推送 GitHub `main`；不推送 Gitee，不创建标签或 GitHub Release。
+
+== 任务 1：自适应组合图渲染器（TDD）
+
+*Files:*
+
+* Create: `Sources/OpenAIBar/MenuBarStatusImageRenderer.swift`
+* Create: `Tests/MenuBarStatusImageRendererTests.swift`
+* Read: `Sources/OpenAIBar/MenuBarStatusText.swift`
+* Read: `Sources/OpenAIBar/Logo.swift`
+
+*Interfaces:*
+
+* `MenuBarStatusImageLayout`：`size`、`iconRect`、`weeklyRect`、`apiRect`、`scale`。
+* `MenuBarStatusImageRenderer.layout(iconSize:status:statusBarThickness:)`。
+* `MenuBarStatusImageRenderer.render(icon:status:statusBarThickness:) -> NSImage`。
+
+* [ ] *步骤 1：写失败测试*
+
+[source,swift]
+----
+let status = MenuBarStatusText.make(apiRemaining: 100,
+                                    weeklyRemainingPercent: 34)!
+let layout = MenuBarStatusImageRenderer.layout(
+    iconSize: NSSize(width: 22.95, height: 17),
+    status: status,
+    statusBarThickness: 22
+)
+precondition(layout.scale == 1)
+precondition(layout.size.height == 20)
+precondition(layout.iconRect == NSRect(x: 0, y: 0, width: 27, height: 20))
+precondition(layout.weeklyRect!.minY >= 0 && layout.weeklyRect!.maxY <= 20)
+precondition(layout.apiRect!.minY >= 0 && layout.apiRect!.maxY <= 20)
+precondition(layout.weeklyRect!.minX - layout.iconRect.maxX >= 3)
+precondition(layout.apiRect!.minX - layout.iconRect.maxX >= 3)
+precondition(!layout.iconRect.intersects(layout.weeklyRect!))
+precondition(!layout.iconRect.intersects(layout.apiRect!))
+----
+
+同一测试覆盖：单项垂直居中、无指标纯图标、`W 0%`、`W 100%`、大额金额，以及 26pt 状态栏下所有尺寸和间距乘以 `26 / 22`。
+
+* [ ] *步骤 2：运行测试并确认 RED*
+
+[source,bash]
+----
+swiftc -parse-as-library -module-cache-path /private/tmp/openai-dashboard-module-cache \
+  Sources/OpenAIBar/MenuBarStatusText.swift \
+  Sources/OpenAIBar/Logo.swift \
+  Sources/OpenAIBar/MenuBarStatusImageRenderer.swift \
+  Tests/MenuBarStatusImageRendererTests.swift \
+  -framework AppKit -o /private/tmp/MenuBarStatusImageRendererTests
+----
+
+Expected: 新文件或类型不存在导致编译失败。
+
+* [ ] *步骤 3：实现最小布局和绘制*
+
+[source,swift]
+----
+struct MenuBarStatusImageLayout: Equatable {
+    let size: NSSize
+    let iconRect: NSRect
+    let weeklyRect: NSRect?
+    let apiRect: NSRect?
+    let scale: CGFloat
+}
+
+enum MenuBarStatusImageRenderer {
+    static let baseStatusBarThickness: CGFloat = 22
+    static let baseContentHeight: CGFloat = 20
+    static let baseGap: CGFloat = 3
+    static let doubleLineFontSize: CGFloat = 8.5
+    static let singleLineFontSize: CGFloat = 9
+}
+----
+
+实现要求：
+
+* `scale = max(statusBarThickness, 1) / 22`。
+* 内容高度、图标、字体和间距共用 `scale`。
+* 双行自然行高取 `font.ascender - font.descender + font.leading`，API 在下、周额度在上。
+* 用 `NSImage(size:flipped:drawingHandler:)` 绘制，原始颜色为黑色，最后设置 `isTemplate = true`。
+* 无指标时仍返回纯图标模板图，不创建空文字区。
+
+* [ ] *步骤 4：验证 GREEN*
+
+测试增加三种图标尺寸一致、输出图 `isTemplate == true`、输出尺寸等于布局尺寸。重新编译并运行，Expected: `PASS MenuBarStatusImageRendererTests`。
+
+== 任务 2：状态按钮改为纯图片（TDD）
+
+*Files:*
+
+* Modify: `Sources/OpenAIBar/MenuBarStatusImageRenderer.swift`
+* Modify: `Sources/OpenAIBar/OpenAIBarApp.swift`
+* Modify: `Tests/MenuBarStatusImageRendererTests.swift`
+
+*Interfaces:*
+
+* `MenuBarStatusButtonPresentation.apply(to:icon:status:statusBarThickness:)`。
+
+* [ ] *步骤 1：增加真实按钮失败测试*
+
+[source,swift]
+----
+let button = NSButton()
+button.title = "stale"
+button.attributedTitle = NSAttributedString(string: "stale")
+MenuBarStatusButtonPresentation.apply(
+    to: button,
+    icon: MenuBarIcon.dial(),
+    status: status,
+    statusBarThickness: 22
+)
+precondition(button.imagePosition == .imageOnly)
+precondition(button.imageScaling == .scaleNone)
+precondition(button.title.isEmpty)
+precondition(button.attributedTitle.string.isEmpty)
+precondition(button.image?.isTemplate == true)
+----
+
+在实现类型前编译，Expected: 缺少 `MenuBarStatusButtonPresentation` 而失败。
+
+* [ ] *步骤 2：实现按钮配置并接入 App Delegate*
+
+按钮配置只清空标题、设置组合图、`.imageOnly` 和 `.scaleNone`。`DashboardAppDelegate` 根据 `ErrorKind?` 选择原有三种图标，删除 `makeStatusAttributedTitle`，继续设置完整无障碍标签。
+
+新增 `screenParametersSubscription` 监听 `NSApplication.didChangeScreenParametersNotification`；通知到达时读取当前模型状态和 `NSStatusBar.system.thickness`，重新生成当前组合图。
+
+* [ ] *步骤 3：验证 GREEN 与产品编译*
+
+[source,bash]
+----
+/private/tmp/MenuBarStatusImageRendererTests
+swift build -c debug --disable-sandbox
+----
+
+Expected: 测试 PASS，构建 exit 0。
+
+== 任务 3：真实状态按钮验收工具
+
+*Files:*
+
+* Create: `Tools/menubarstatusqa/main.swift`
+
+* [ ] *步骤 1：实现真实按钮快照工具*
+
+工具创建 `NSApplication.shared`、真实 `NSStatusItem` 和 `NSStatusBarButton`，依次展示：
+
+* `W 34% / $100.00`
+* 仅周额度
+* 仅 API 余额
+* 纯图标
+* 正常、未配置和错误三种图标
+
+分别应用 `.aqua`、`.darkAqua`，用 `bitmapImageRepForCachingDisplay` 与 `cacheDisplay` 捕获真实按钮绘制结果，输出到 `/private/tmp/openai-dashboard-menubar-qa/light.png` 和 `dark.png`。同时打印按钮、组合图和非透明像素边界。
+
+* [ ] *步骤 2：编译并生成快照*
+
+[source,bash]
+----
+mkdir -p /private/tmp/openai-dashboard-menubar-qa
+swiftc -O -module-cache-path /private/tmp/openai-dashboard-preview-cache \
+  Sources/OpenAIBar/Logo.swift \
+  Sources/OpenAIBar/MenuBarStatusText.swift \
+  Sources/OpenAIBar/MenuBarStatusImageRenderer.swift \
+  Tools/menubarstatusqa/main.swift \
+  -o .build/menubarstatusqa
+.build/menubarstatusqa /private/tmp/openai-dashboard-menubar-qa
+----
+
+* [ ] *步骤 3：人工验收两张真实按钮快照*
+
+确认默认与放大尺寸下：整体垂直居中、字形不超出内容画布、图文不接触或重叠、单项居中、三种图标无几何跳变。任一失败则停止打包，只调整一个布局变量并重新执行测试。
+
+== 任务 4：版本与文档
+
+*Files:*
+
+* Modify: `Resources/Info.plist`
+* Modify: `README.adoc`
+* Modify: `docs/README.html`
+
+* [ ] *步骤 1：升版*
+
+将短版本从 1.19.5 改为 1.19.6，构建号从 88 改为 89。
+
+* [ ] *步骤 2：同步 README 并渲染 HTML*
+
+下载链接和安装包名切换到 1.19.6；说明菜单栏使用随系统厚度缩放的单张模板图，不再使用多行按钮标题。运行：
+
+[source,bash]
+----
+asciidoctor README.adoc -o docs/README.html -a imagesdir=.
+----
+
+== 任务 5：完整测试、DMG 与隔离升级
+
+* [ ] *步骤 1：运行完整测试集*
+
+逐个编译运行仓库全部 Swift 独立测试，再运行 `Tests/test-credential-upgrade.sh` 与 `Tests/test-persistent-web-session.sh`。
+
+* [ ] *步骤 2：构建通用 DMG*
+
+[source,bash]
+----
+./make-dmg.sh --rebuild
+----
+
+* [ ] *步骤 3：发布门禁*
+
+[source,bash]
+----
+hdiutil verify 'dist/OpenAI 仪表盘-1.19.6.dmg'
+codesign --verify --deep --strict --verbose=2 '.build/bundle/OpenAI 仪表盘.app'
+lipo -archs '.build/bundle/OpenAI 仪表盘.app/Contents/MacOS/OpenAIBar'
+vtool -show-build .build/x86_64/release/OpenAIBar
+vtool -show-build .build/arm64/release/OpenAIBar
+otool -L '.build/bundle/OpenAI 仪表盘.app/Contents/MacOS/OpenAIBar'
+shasum -a 256 'dist/OpenAI 仪表盘-1.19.6.dmg' \
+  '.build/release/OpenAI-Dashboard-1.19.6.dmg'
+find dist -maxdepth 1 -type f -name '*.dmg' -print
+----
+
+Expected: DMG、签名、`x86_64 arm64`、两架构 `minos 14.0`、依赖范围、Sparkle 清单和双 DMG 哈希全部有效，`dist/` 只有 1.19.6。
+
+* [ ] *步骤 4：实际 DMG 隔离升级*
+
+从 1.19.5 与 1.19.6 DMG 提取 `/private/tmp/` 测试副本，以独立 `--qa-application-support` 验证设置、加密 Admin Key 和 WebKit 持久容器保留。
+
+== 任务 6：提交、R2 发布与 GitHub 推送
+
+* [ ] *步骤 1：提交最终树*
+
+运行 `git diff --check` 和最终测试后，提交信息：
+
+[source,bash]
+----
+git commit -m 'fix: render menu bar status as one image'
+----
+
+* [ ] *步骤 2：R2 预检与安全发布*
+
+确认桶 `openai-dashboard-updates` 可用且目标对象不存在，然后调用 `cloudflare_r2_publish_sparkle_release`：
+
+[source,text]
+----
+version: 1.19.6
+build_version: 89
+bucket: openai-dashboard-updates
+public_base_url: https://pub-1c97397d49d14d7992728b27d6f9c5a3.r2.dev
+dmg_path: /Users/xbguan/project/openai-dashboard/.build/release/OpenAI-Dashboard-1.19.6.dmg
+appcast_path: /Users/xbguan/project/openai-dashboard/.build/release/appcast.xml
+sparkle_tool_path: /Users/xbguan/project/openai-dashboard/Tools/sparkle/verify-with-keychain
+sparkle_key_path: /Users/xbguan/project/openai-dashboard/Resources/Info.plist
+dmg_key: releases/OpenAI-Dashboard-1.19.6.dmg
+appcast_key: appcast.xml
+----
+
+只有本地签名、远端哈希、Sparkle 签名与匿名下载全部有效后才覆盖 `appcast.xml`。
+
+* [ ] *步骤 3：推送 GitHub main 并验证*
+
+[source,bash]
+----
+git push origin main
+git ls-remote origin refs/heads/main
+----
+
+核对远端 `main` 指向本地发布提交，README 下载入口为 1.19.6，R2 版本化 DMG 和 appcast 可匿名访问且哈希一致。
