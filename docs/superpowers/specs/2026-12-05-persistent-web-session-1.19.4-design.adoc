@@ -1,0 +1,120 @@
+= 1.19.4 持久网页登录态回退设计
+:toc: left
+:toclevels: 3
+:sectnums:
+
+== 目标
+
+以 1.18.2 的网页登录态机制为功能基线，恢复 API 余额和 ChatGPT 订阅的完整 WebKit 持久会话，使 Cookie、LocalStorage 与 IndexedDB 在退出 App、重新启动后继续可用。
+
+在该基线上只保留两项后续功能：
+
+* 菜单栏显示 `API 剩余金额 / Codex 本周剩余额度`，例如 `$34.38 / 32%`。
+* API 页面标题后以内联二级标题显示 `Admin API · 组织级数据`，错误状态继续显示对应的动态提示。
+
+发布版本固定为 1.19.4，构建号固定为 87。
+
+== 范围
+
+=== 包含
+
+* API 余额恢复使用 `WKWebsiteDataStore.default()`。
+* ChatGPT 订阅恢复使用 UUID `B27C8B49-EC7A-4E5F-A5D8-2AC31F02773B` 对应的持久 `WKWebsiteDataStore`。
+* 登录窗口和后台读取 WebView 必须共享各自的持久容器。
+* 设置中的退出登录清除对应持久容器的全部网站数据。
+* 保留菜单栏金额/周额度显示及其现有格式测试。
+* 保留 API 页标题后的二级小标题。
+* 保留 Cloudflare R2、Sparkle、通用二进制和隔离 QA 基础设施。
+* 更新安全说明、卸载说明和 README，使其与持久 WebKit 实现一致。
+
+=== 不包含
+
+* 不继续扩展 1.19.3 的 AES-256-GCM Cookie/LocalStorage 自管方案。
+* 不迁移 1.19.3 `WebSessions` 加密归档到持久 WebKit。
+* 不改变余额抓取、订阅接口钩子、分析卡片或设置页其他业务行为。
+* 不引入辅助进程、XPC 服务或新的签名体系。
+
+== 架构
+
+=== API 余额
+
+`CreditBridge` 的隐藏 WebView 与 `CreditLoginWindow` 均使用 `WKWebsiteDataStore.default()`。WebKit 原生保存 OpenAI 平台登录涉及的 Cookie、LocalStorage、IndexedDB 和 WebCrypto 数据。
+
+余额开关关闭或用户点击退出登录时，调用默认容器的 `removeData(ofTypes:modifiedSince:)` 清除网站数据，并将界面状态恢复为需要登录或关闭状态。
+
+=== ChatGPT 订阅
+
+`SubscriptionBridge` 使用固定 UUID 创建独立持久容器。登录窗口、后台用量页和分析页共享该容器，不复用 API 余额的默认容器。
+
+用户点击退出登录时清除该固定容器的全部网站数据。API 平台登录和 ChatGPT 登录继续相互隔离。
+
+=== 移除的 1.19.3 组件
+
+实现阶段删除以下自管会话组件及对应测试：
+
+* `Sources/OpenAIBar/WebSessionController.swift`
+* `Sources/OpenAIBar/WebSessionStore.swift`
+* `Tests/WebSessionControllerTests.swift`
+* `Tests/WebSessionStoreTests.swift`
+
+恢复持久容器的独立跨进程测试，测试进程使用专用 UUID，不读取或修改正式用户的 WebKit 数据。
+
+== 升级行为
+
+从 1.19.3 更新到 1.19.4 时：
+
+* App 重新使用 1.18.2 至 1.19.2 留下的持久 WebKit 容器。
+* 若旧持久会话仍有效，升级后直接恢复连接。
+* 若旧会话已过期，用户需要在 1.19.4 中重新登录一次。
+* 1.19.3 的 `WebSessions` 文件不再读取，完整卸载时仍由配置目录清理。
+* 使用本地自签名证书且没有 Apple Team ID，未来版本更新仍可能再次触发 WebCrypto 钥匙串授权；这是本方案已接受的取舍。
+
+== 界面行为
+
+=== 菜单栏
+
+菜单栏文字沿用现有规则：
+
+* 两项都有：`$34.38 / 32%`。
+* 只有 API 余额：`$34.38`。
+* 只有订阅周额度：`32%`。
+* 两项都没有：只显示图标。
+* 本次运行刷新失败时，API 余额可沿用本次运行最近一次成功值。
+
+=== 二级标题
+
+API 页面标题保持单行基线布局：主标题 `API 用量` 后显示 11.5pt 的二级标题。正常状态为 `Admin API · 组织级数据`；缺少 Key、凭据读取失败或鉴权失败时显示现有动态状态文案。
+
+ChatGPT 订阅页与设置页不新增二级标题。
+
+== 错误处理
+
+* 持久容器加载失败时沿用现有页面加载失败和超时提示。
+* 服务端会话过期时显示“需要登录”，不误报为读取成功。
+* 退出登录完成前不启动新的读取流程，避免清理与重载竞态。
+* 不记录 Cookie、LocalStorage、账号、验证码或令牌值。
+
+== 验证标准
+
+=== 自动测试
+
+* 持久 WebKit 存储测试必须以两个独立进程执行 `seed` 和 `verify`，证明 Cookie 跨进程存在。
+* API 默认容器和订阅固定 UUID 容器均断言 `isPersistent == true`。
+* 菜单栏格式测试覆盖双值、单值、空值、非法值和最近成功 API 余额回退。
+* 现有余额解析、订阅读取、配置和凭据升级测试继续通过。
+
+=== 隔离 DMG 验收
+
+* 从真实 1.19.3 DMG 与真实 1.19.4 DMG 创建 `/private/tmp/` 测试副本，不操作 `/Applications/OpenAI 仪表盘.app`。
+* 使用隔离配置验证外观、刷新间隔、Admin Key 和普通设置保留。
+* 使用专用测试持久容器验证：首次写入会话、退出测试进程、再次启动测试进程后仍能读取。
+* 验证退出登录后专用容器为空，后续启动不会恢复已清除会话。
+* 记录钥匙串授权行为，但不要求 ACL 在版本更新前后保持不变。
+
+=== 发布门禁
+
+* `hdiutil verify` 通过。
+* `codesign --verify --deep --strict` 通过。
+* 主程序同时包含 `x86_64` 与 `arm64`，两架构 `minos` 均为 14.0。
+* `dist/` 只保留 `OpenAI 仪表盘-1.19.4.dmg`。
+* R2 的 DMG 哈希、Sparkle EdDSA 签名、匿名下载和 `appcast.xml` 全部验证通过后，才推送 GitHub `main`。
