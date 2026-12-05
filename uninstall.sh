@@ -1,8 +1,8 @@
 #!/bin/zsh
 # 彻底卸载「OpenAI 仪表盘」
 #
-# 只把 App 拖进废纸篓是不够的 —— 钥匙串里的 Admin Key、配置目录、
-# 以及余额功能用到的平台登录态都不会跟着走，这个脚本把它们一起清干净。
+# 只把 App 拖进废纸篓是不够的 —— 旧版钥匙串条目、配置目录、
+# 以及 WebKit 登录态都不会跟着走，这个脚本把它们一起清干净。
 #
 #   ./uninstall.sh              列出将删除的内容，确认后执行
 #   ./uninstall.sh --yes        跳过确认
@@ -57,7 +57,7 @@ else
     echo "  2) App      → 移到废纸篓: $p"
   done
 fi
-echo "  3) 钥匙串   → 删除新旧 Admin Key 条目"
+echo "  3) 钥匙串   → 删除旧版遗留 Admin Key 条目"
 if [[ -d "$CONFIG_DIR" ]]; then
   echo "  4) 配置目录 → 删除 ${CONFIG_DIR}"
 else

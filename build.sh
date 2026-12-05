@@ -85,7 +85,7 @@ else
 fi
 
 echo "==> 校验"
-codesign --verify --verbose=2 "$BUNDLE_DIR" 2>&1 | sed 's/^/    /'
+codesign --verify --deep --strict --verbose=2 "$BUNDLE_DIR" 2>&1 | sed 's/^/    /'
 echo "    架构: $(lipo -archs "${BUNDLE_DIR}/Contents/MacOS/${EXEC_NAME}")"
 
 # 不再往项目根拷 .app：该路径已被宿主安全策略保护（连写入都被拒），
