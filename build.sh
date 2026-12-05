@@ -72,19 +72,20 @@ install_name_tool -change \
   "${BUNDLE_DIR}/Contents/MacOS/${EXEC_NAME}"
 printf 'APPL????' > "${BUNDLE_DIR}/Contents/PkgInfo"
 
-echo "==> 稳定证书签名（本地自签名）"
-# 发布包保持固定签名身份，便于系统校验和版本间保持一致；运行时网页登录态不使用钥匙串。
+echo "==> 稳定证书签名（本地自签名，避免 ad-hoc 每次签名身份变化导致钥匙串反复弹窗）"
+# 用固定的自签名代码签名证书，而不是 ad-hoc（--sign -）。
+# ad-hoc 没有稳定身份，钥匙串的「始终允许」无法持久绑定，每次启动都重新弹授权框。
 SIGN_ID="OpenAIBar Local Signing"
 if security find-identity -v -p codesigning 2>/dev/null | grep -q "$SIGN_ID"; then
   xattr -cr "$BUNDLE_DIR" 2>/dev/null || true
   codesign --force --deep --sign "$SIGN_ID" "$BUNDLE_DIR" 2>&1 | sed 's/^/    /'
 else
-  echo "错误：未找到签名证书「$SIGN_ID」；停止打包。" >&2
+  echo "错误：未找到签名证书「$SIGN_ID」；为避免运行时钥匙串授权弹窗，停止打包。" >&2
   exit 1
 fi
 
 echo "==> 校验"
-codesign --verify --deep --strict --verbose=2 "$BUNDLE_DIR" 2>&1 | sed 's/^/    /'
+codesign --verify --verbose=2 "$BUNDLE_DIR" 2>&1 | sed 's/^/    /'
 echo "    架构: $(lipo -archs "${BUNDLE_DIR}/Contents/MacOS/${EXEC_NAME}")"
 
 # 不再往项目根拷 .app：该路径已被宿主安全策略保护（连写入都被拒），

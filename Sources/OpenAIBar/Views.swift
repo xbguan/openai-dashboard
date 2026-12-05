@@ -572,12 +572,14 @@ struct MenuContentView: View {
 
     private var header: some View {
         HStack(alignment: .firstTextBaseline, spacing: 11) {
-            Text(page.rawValue)
-                .font(.system(size: 17, weight: .semibold, design: .rounded))
-            if page == .usage {
-                Text(subtitle)
-                    .font(.system(size: 11.5))
-                    .foregroundStyle(TextTone.secondary(scheme))
+            VStack(alignment: .leading, spacing: 2) {
+                Text(page.rawValue)
+                    .font(.system(size: 17, weight: .semibold, design: .rounded))
+                if page == .usage {
+                    Text(subtitle)
+                        .font(.system(size: 11.5))
+                        .foregroundStyle(TextTone.secondary(scheme))
+                }
             }
             if page == .subscription, let data = model.subscription {
                 planBadge(data)
@@ -790,7 +792,7 @@ struct MenuContentView: View {
                 Chip(text: "需要登录", tint: .orange)
                 Spacer()
             }
-            Text("官方暂未开放使用 ADMIN KEY 获取余额的能力。登录一次 OpenAI 平台即可显示真实余额；登录态加密保存在本机，App 不保存密码，也不依赖运行时钥匙串。")
+            Text("官方暂未开放使用 ADMIN KEY 获取余额的能力。登录一次 OpenAI 平台即可显示真实余额；登录态只存在本机，App 不保存密码，也不保存 cookie 明文。")
                 .font(.system(size: 10.5))
                 .foregroundStyle(TextTone.secondary(scheme))
                 .fixedSize(horizontal: false, vertical: true)
@@ -1413,7 +1415,7 @@ struct SettingsForm: View {
                         .labelsHidden().toggleStyle(.switch).controlSize(.small)
 
                 }
-                hint("余额通过本机的 OpenAI 平台登录会话读取，Admin Key 无法读取余额。登录态以加密文件保存在本机，App 不保存密码或导出 Cookie，也不依赖运行时钥匙串；关闭开关后会清除平台登录态，下次需要重新登录。")
+                hint("余额通过本机的 OpenAI 平台登录会话读取，Admin Key 无法读取余额。登录态由本机 WebKit 管理，App 不保存密码或明文 Cookie。关闭开关后会清除平台登录态，下次需要重新登录。")
                 HStack {
                     Text("OpenAI 平台")
                     Spacer()
@@ -1432,7 +1434,7 @@ struct SettingsForm: View {
                     Spacer()
                     Text(subscriptionStatus).foregroundStyle(TextTone.secondary(scheme))
                 }
-                hint("订阅数据来自本软件内登录的 ChatGPT 网页会话；登录态由独立的内存容器和本机加密文件保存，不依赖本机 Codex、API 余额登录或运行时钥匙串。")
+                hint("订阅数据来自本软件内登录的 ChatGPT 网页会话；登录态由本机 WebKit 单独管理，不依赖本机 Codex，也不复用 API 余额的平台登录。")
                 HStack(spacing: 10) {
                     Button(model.subscriptionLoginInProgress ? "返回登录窗口" : "登录 ChatGPT") {
                         model.loginForSubscription()
