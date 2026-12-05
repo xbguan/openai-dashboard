@@ -5,7 +5,7 @@
 
 == 目标
 
-以 1.18.2 的网页登录态机制为功能基线，恢复 API 余额和 ChatGPT 订阅的完整 WebKit 持久会话，使 Cookie、LocalStorage 与 IndexedDB 在退出 App、重新启动后继续可用。
+以提交 `4cb6bda`（1.18.2）的产品源代码为基线，恢复 API 余额和 ChatGPT 订阅的完整 WebKit 持久会话，使 Cookie、LocalStorage 与 IndexedDB 在退出 App、重新启动后继续可用。
 
 在该基线上只保留两项后续功能：
 
@@ -18,13 +18,15 @@
 
 === 包含
 
+* `Sources/OpenAIBar/` 的产品行为先回退到提交 `4cb6bda`，再只加入本规格明确列出的两项后续功能。
 * API 余额恢复使用 `WKWebsiteDataStore.default()`。
 * ChatGPT 订阅恢复使用 UUID `B27C8B49-EC7A-4E5F-A5D8-2AC31F02773B` 对应的持久 `WKWebsiteDataStore`。
 * 登录窗口和后台读取 WebView 必须共享各自的持久容器。
 * 设置中的退出登录清除对应持久容器的全部网站数据。
 * 保留菜单栏金额/周额度显示及其现有格式测试。
 * 保留 API 页标题后的二级小标题。
-* 保留 Cloudflare R2、Sparkle、通用二进制和隔离 QA 基础设施。
+* 保留 1.18.2 已有的 Cloudflare R2、Sparkle 与通用二进制发布能力。
+* 作为项目强制测试基础设施，保留 `--qa-application-support` 隔离参数；该参数不改变正式运行行为。
 * 更新安全说明、卸载说明和 README，使其与持久 WebKit 实现一致。
 
 === 不包含
@@ -33,6 +35,7 @@
 * 不迁移 1.19.3 `WebSessions` 加密归档到持久 WebKit。
 * 不改变余额抓取、订阅接口钩子、分析卡片或设置页其他业务行为。
 * 不引入辅助进程、XPC 服务或新的签名体系。
+* 不保留 1.19.1 至 1.19.3 的其他产品代码或界面变化。
 
 == 架构
 
@@ -117,4 +120,4 @@ ChatGPT 订阅页与设置页不新增二级标题。
 * `codesign --verify --deep --strict` 通过。
 * 主程序同时包含 `x86_64` 与 `arm64`，两架构 `minos` 均为 14.0。
 * `dist/` 只保留 `OpenAI 仪表盘-1.19.4.dmg`。
-* R2 的 DMG 哈希、Sparkle EdDSA 签名、匿名下载和 `appcast.xml` 全部验证通过后，才推送 GitHub `main`。
+* 只有收到用户新的“推送并发布”指令后，才发布 R2；R2 的 DMG 哈希、Sparkle EdDSA 签名、匿名下载和 `appcast.xml` 全部验证通过后，才推送 GitHub `main`。
