@@ -572,14 +572,12 @@ struct MenuContentView: View {
 
     private var header: some View {
         HStack(alignment: .firstTextBaseline, spacing: 11) {
-            VStack(alignment: .leading, spacing: 2) {
-                Text(page.rawValue)
-                    .font(.system(size: 17, weight: .semibold, design: .rounded))
-                if page == .usage {
-                    Text(subtitle)
-                        .font(.system(size: 11.5))
-                        .foregroundStyle(TextTone.secondary(scheme))
-                }
+            Text(page.rawValue)
+                .font(.system(size: 17, weight: .semibold, design: .rounded))
+            if page == .usage {
+                Text(subtitle)
+                    .font(.system(size: 11.5))
+                    .foregroundStyle(TextTone.secondary(scheme))
             }
             if page == .subscription, let data = model.subscription {
                 planBadge(data)
